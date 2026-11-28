@@ -75,7 +75,9 @@ chk('no-text-injected: 包装不增加任何文字（小标是伪元素）', sta
   `before=${textBefore.length} after=${stage.textContent.length}`);
 selectIn(katoText(), 0, 4);
 const afterA = computeAnchor(stage);
-chk('anchor-unchanged: 表内划选的涂归锚点与装饰前一致', JSON.stringify(afterA) === JSON.stringify(before),
+// rect 是屏幕几何（浮批钮定位用），不进涂归 payload；真时钟下可能正赶上露边动画的 translateX，不比
+const sansRect = (a) => (a ? { ...a, rect: undefined } : a);
+chk('anchor-unchanged: 表内划选的涂归锚点与装饰前一致', JSON.stringify(sansRect(afterA)) === JSON.stringify(sansRect(before)),
   `before=${JSON.stringify(before)} after=${JSON.stringify(afterA)}`);
 getSelection().removeAllRanges();
 
