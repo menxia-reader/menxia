@@ -6,8 +6,7 @@
 <style>
   /* 模拟手机正文列：390 窗宽 − .work 左右各 16px 内边距 = 358px */
   body { margin: 0; padding: 18px 16px; }
-  #stage { width: 358px; max-width: 100%; }
-</style>
+  #stage { width: 358px; max-width: 100%; }</style>
 </head>
 <body>
 <!-- 宽表格横滑提示的浏览器层测试（run-browser.sh 用 390px 窗宽跑；也供 test/tablescroll-shot.mjs 截图）。
@@ -98,6 +97,10 @@ const m1 = /还有 (\d+) 列/.exec(wideW.dataset.more || '');
 chk('mid-both-fades: 滑到中间两侧都渐隐', wideW.classList.contains('more-left') && wideW.classList.contains('more-right'));
 chk('mid-count-shrinks: 剩余列数不增', m1 && +m1[1] <= +m0[1], `start=${m0?.[1]} mid=${m1?.[1]}`);
 
+// 露边动画（.9s translateX）可能还没放完：此时表格整体左移，scrollWidth 和链接位置都随时间变。
+// 等 tbl-peek 摘掉（animationend 或 1.5s 兜底）再滑到底，几何才稳定。
+for (let t = 0; wideW.classList.contains('tbl-peek') && t < 40; t++) await wait(50);
+await frame();
 sc.scrollLeft = sc.scrollWidth;
 await frame();
 chk('end-right-gone: 滑到最右右侧提示消失', !wideW.classList.contains('more-right') && !wideW.dataset.more,
@@ -105,9 +108,13 @@ chk('end-right-gone: 滑到最右右侧提示消失', !wideW.classList.contains(
 chk('end-left-fade: 最右时左侧渐隐', wideW.classList.contains('more-left') && mask(sc) !== 'none');
 const link = [...wideT.querySelectorAll('a')].pop();
 const lr = link?.getBoundingClientRect();
-const hit = lr && document.elementFromPoint(lr.left + Math.min(8, lr.width / 2), lr.top + lr.height / 2);
-chk('end-link-clickable: 最后一列链接可被命中', !!link && (hit === link || link.contains(hit)),
-  `hit=${hit?.tagName}.${hit?.className}`);
+// 取链接与滚动容器可视区的交集中心点。不能取链接左缘：最后一列比容器还宽时（CI 的 Linux 字体
+// 比 macOS 宽，URL 列 > 358px），滑到底链接左段被容器裁掉，左缘 +8px 落在 body 内边距上 → 命中 BODY。
+const vr = sc.getBoundingClientRect();
+const ix0 = lr && Math.max(lr.left, vr.left), ix1 = lr && Math.min(lr.right, vr.right);
+const hit = lr && ix1 - ix0 >= 4 && document.elementFromPoint((ix0 + ix1) / 2, lr.top + lr.height / 2);
+chk('end-link-clickable: 最后一列链接可被命中', !!link && !!hit && (hit === link || link.contains(hit)),
+  `hit=${hit?.tagName}.${hit?.className} lr=${lr && [lr.left, lr.right, lr.width].map(Math.round)} sc=${[sc.getBoundingClientRect().left, sc.getBoundingClientRect().right].map(Math.round)} sl=${sc.scrollLeft} sw=${sc.scrollWidth} tf=${getComputedStyle(wideT).transform} peek=${wideW.classList.contains('tbl-peek')}`);
 
 const nsc = narrowW.querySelector('.tbl-scroll');
 chk('narrow-no-hint: 窄表无任何提示', !narrowW.classList.contains('is-overflow') && !narrowW.dataset.more
