@@ -87,7 +87,7 @@ run_page() {
   for attempt in 1 2 3; do
     r0=$(grep -c '"GET ' "$LOGDIR/server.log" 2>/dev/null || true)
     run_page_once "$url" "$log" "$budget" "$winsize"
-    grep -qE '\[(dom|smoke|mobile|rail|mm|svc)\] ' "$log" 2>/dev/null && return 0
+    grep -qE '\[(dom|smoke|mobile|rail|mm|svc|tbl)\] ' "$log" 2>/dev/null && return 0
     r1=$(grep -c '"GET ' "$LOGDIR/server.log" 2>/dev/null || true)
     echo "  ↻ ${url##*/} 页面零输出（第 ${attempt} 次，服务端收到 $((r1 - r0)) 个请求）——疑似虚拟时间在模块加载间隙耗尽"
   done
@@ -121,6 +121,7 @@ MM_EXPECT=5
 MOBILE_EXPECT=33
 RAIL_EXPECT=10
 SVC_EXPECT=83
+TBL_EXPECT=16
 
 WHAT="${1:-all}"
 STATUS=0
@@ -140,6 +141,16 @@ if [ "$WHAT" = "all" ] || [ "$WHAT" = "dom" ]; then
     STATUS=1
   fi
   check_names dom "$LOGDIR/dom.log" test/dom-assertions.golden || STATUS=1
+fi
+
+# 宽表格横滑提示（2026-11-28）：390px 窗宽量真几何——溢出出提示、滚到底右侧消失、窄表无提示、
+# 包装不改文字与涂归锚点、最后一列链接仍可命中。独立 [tbl] 标签，随 dom 档跑（零网络依赖）。
+if [ "$WHAT" = "all" ] || [ "$WHAT" = "dom" ] || [ "$WHAT" = "tbl" ]; then
+  echo "── 宽表格横滑提示（390px：渐隐 + 还有 N 列 / 滚到底消失 / 窄表无提示 / 锚点不变）──"
+  run_page "http://127.0.0.1:$PORT/test/tablescroll.test.html" "$LOGDIR/tbl.log" 15000 "390,780"
+  grep -o '\[tbl\] [^"]*' "$LOGDIR/tbl.log" | sed 's/^/  /' || true
+  RTBL=$(grep -o '\[tbl\] RESULT pass=[0-9]* fail=[0-9]*' "$LOGDIR/tbl.log" | tail -1)
+  if [ "$RTBL" = "[tbl] RESULT pass=$TBL_EXPECT fail=0" ]; then echo "  ✔ $RTBL"; else echo "  ✖ ${RTBL:-没跑出结果}（期望 pass=$TBL_EXPECT fail=0）"; STATUS=1; fi
 fi
 
 if [ "$WHAT" = "all" ] || [ "$WHAT" = "smoke" ]; then

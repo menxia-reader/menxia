@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>menxia 宽表格横滑提示</title>
+<link rel="stylesheet" href="../src/style.css">
+<style>
+  /* 模拟手机正文列：390 窗宽 − .work 左右各 16px 内边距 = 358px */
+  body { margin: 0; padding: 18px 16px; }
+  #stage { width: 358px; max-width: 100%; }
+</style>
+</head>
+<body>
+<!-- 宽表格横滑提示的浏览器层测试（run-browser.sh 用 390px 窗宽跑；也供 test/tablescroll-shot.mjs 截图）。
+     走真实的 render.js + style.css + tablescroll.js，量真几何。输出 [tbl] 行。 -->
+<article id="stage"></article>
+<script src="../vendor/markdown-it.min.js"></script>
+<script type="module">
+import { renderMarkdown } from '../src/render.js';
+import { decorateTables } from '../src/tablescroll.js';
+import { computeAnchor } from '../src/anchor.js';
+import { S } from '../src/strings.js';
+
+let pass = 0, fail = 0;
+const chk = (name, cond, detail = '') => {
+  cond ? pass++ : fail++;
+  // 明细里的双引号会被 run-browser.sh 的 [^"]* 截断（Chrome 日志格式），换成单引号
+  console.log(`[tbl] ${cond ? 'PASS' : 'FAIL'} ${name}${cond ? '' : ` — ${String(detail).replace(/"/g, "'")}`}`);
+};
+const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const MD = [
+  '| 店 | 区 | 菜系 | 人均 | 营业时间 | 链接 |',                        // 1
+  '|---|---|---|---|---|---|',                                            // 2
+  '| Pine & Crane | Silver Lake | 台湾小吃 | $20 | 11:00–21:00 | https://www.pineandcrane.com/locations/silver-lake |',
+  '| Kato | Arts District | 台式融合 | $150 | 17:00–22:00 | https://www.katorestaurant.com/reservations |',
+  '',
+  '| 项 | 状态 |',                                                       // 6
+  '|---|---|',
+  '| 渲染 | 可用 |',
+  '| 涂归 | 可用 |',
+].join('\n');
+
+const stage = document.getElementById('stage');
+stage.innerHTML = renderMarkdown(MD);
+const [wideT, narrowT] = stage.querySelectorAll('table');
+
+// 涂归锚点基线：装饰前在宽表第 2 行「Kato」上划选，记下 computeAnchor
+const selectIn = (node, a, b) => {
+  const r = document.createRange(); r.setStart(node, a); r.setEnd(node, b);
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+};
+const katoText = () => wideT.rows[2].cells[0].firstChild;
+selectIn(katoText(), 0, 4);
+const before = computeAnchor(stage);
+const textBefore = stage.textContent;
+
+// peek 只发生一次：用 MutationObserver 记下 tbl-peek 有没有挂上过
+const peeked = new Set();
+new MutationObserver((ms) => ms.forEach((m) => { if (m.target.classList?.contains('tbl-peek')) peeked.add(m.target); }))
+  .observe(stage, { attributes: true, attributeFilter: ['class'], subtree: true });
+
+decorateTables(stage, { more: S.doc.tableMore, moreUnknown: S.doc.tableMoreUnknown });
+await frame();
+await wait(400);   // 小标 opacity 有 .2s 过渡，等它落定再量
+
+const wideW = wideT.closest('.tbl-wrap');
+const narrowW = narrowT.closest('.tbl-wrap');
+const sc = wideW?.querySelector('.tbl-scroll');
+const after = (el) => getComputedStyle(el, '::after');
+const mask = (el) => { const cs = getComputedStyle(el); return cs.maskImage || cs.webkitMaskImage || 'none'; };
+
+chk('wrapped: 两张表都包了 .tbl-wrap > .tbl-scroll', wideW && narrowW && sc && sc.firstElementChild === wideT);
+chk('no-text-injected: 包装不增加任何文字（小标是伪元素）', stage.textContent === textBefore,
+  `before=${textBefore.length} after=${stage.textContent.length}`);
+selectIn(katoText(), 0, 4);
+const afterA = computeAnchor(stage);
+chk('anchor-unchanged: 表内划选的涂归锚点与装饰前一致', JSON.stringify(afterA) === JSON.stringify(before),
+  `before=${JSON.stringify(before)} after=${JSON.stringify(afterA)}`);
+getSelection().removeAllRanges();
+
+chk('wide-overflows: 宽表 scrollWidth > clientWidth', sc.scrollWidth > sc.clientWidth + 2,
+  `sw=${sc.scrollWidth} cw=${sc.clientWidth}`);
+const m0 = /还有 (\d+) 列/.exec(wideW.dataset.more || '');
+chk('wide-badge-text: 「→ 还有 N 列」N≥1', m0 && +m0[1] >= 1 && +m0[1] <= 6, `data-more=${wideW.dataset.more}`);
+chk('wide-badge-visible: 小标伪元素可见', after(wideW).content.includes('还有') && after(wideW).opacity === '1',
+  `content=${after(wideW).content} opacity=${after(wideW).opacity}`);
+chk('wide-right-fade: 右侧渐隐遮罩在', wideW.classList.contains('more-right') && mask(sc) !== 'none', mask(sc));
+chk('wide-no-left-at-start: 在最左时左侧不渐隐', !wideW.classList.contains('more-left'));
+chk('peek-once: 首次进入视口露边一次', peeked.has(wideW));
+chk('narrow-no-peek: 窄表不露边', !peeked.has(narrowW));
+
+sc.scrollLeft = 60;
+await frame();
+const m1 = /还有 (\d+) 列/.exec(wideW.dataset.more || '');
+chk('mid-both-fades: 滑到中间两侧都渐隐', wideW.classList.contains('more-left') && wideW.classList.contains('more-right'));
+chk('mid-count-shrinks: 剩余列数不增', m1 && +m1[1] <= +m0[1], `start=${m0?.[1]} mid=${m1?.[1]}`);
+
+sc.scrollLeft = sc.scrollWidth;
+await frame();
+chk('end-right-gone: 滑到最右右侧提示消失', !wideW.classList.contains('more-right') && !wideW.dataset.more,
+  `class=${wideW.className} more=${wideW.dataset.more}`);
+chk('end-left-fade: 最右时左侧渐隐', wideW.classList.contains('more-left') && mask(sc) !== 'none');
+const link = [...wideT.querySelectorAll('a')].pop();
+const lr = link?.getBoundingClientRect();
+const hit = lr && document.elementFromPoint(lr.left + Math.min(8, lr.width / 2), lr.top + lr.height / 2);
+chk('end-link-clickable: 最后一列链接可被命中', !!link && (hit === link || link.contains(hit)),
+  `hit=${hit?.tagName}.${hit?.className}`);
+
+const nsc = narrowW.querySelector('.tbl-scroll');
+chk('narrow-no-hint: 窄表无任何提示', !narrowW.classList.contains('is-overflow') && !narrowW.dataset.more
+  && mask(nsc) === 'none' && after(narrowW).opacity === '0',
+  `class=${narrowW.className} mask=${mask(nsc)} opacity=${after(narrowW).opacity}`);
+
+// 截图脚本用：把宽表滚回最左，留给 test/tablescroll-shot.mjs 控制
+sc.scrollLeft = 0;
+await frame();
+window.__tblDone = true;
+console.log(`[tbl] RESULT pass=${pass} fail=${fail}`);
+</script>
+</body>
+</html>
