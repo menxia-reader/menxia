@@ -514,6 +514,29 @@ article pre code { background: none; padding: 0; font-size: calc(13px * var(--re
 .diff-ctx { color: var(--ink); }
 /* 表格只有横线（审计 #11）：表头宋体加一道墨线，表身每行一条淡线，不画竖线不上底色 */
 article table { border-collapse: collapse; width: 100%; margin: 8px 0 22px; font-size: calc(15px * var(--read-scale)); }
+/* 宽表格横滑提示（src/tablescroll.js · docs/TABLE-SCROLL.md）：表外包 .tbl-wrap > .tbl-scroll。
+   溢出时右侧渐隐 +「→ 还有 N 列」小标；滑离左缘后左侧也渐隐；滑到底右侧提示消失。不溢出零提示。
+   渐隐用 mask（淡到透明＝露出纸色，深浅主题通吃）；小标是伪元素，不进 textContent，涂归 quote 不受影响。 */
+article .tbl-wrap { position: relative; margin: 8px 0 22px; }
+article .tbl-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+article .tbl-scroll > table { display: table; overflow: visible; margin: 0; }
+article .tbl-wrap.more-right > .tbl-scroll {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
+article .tbl-wrap.more-left > .tbl-scroll {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 48px), transparent); }
+article .tbl-wrap.more-left.more-right > .tbl-scroll {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+article .tbl-wrap::after {
+  content: attr(data-more); position: absolute; right: 0; bottom: -20px; pointer-events: none;
+  font-size: var(--t-xs); line-height: 18px; color: var(--cinnabar); letter-spacing: .02em;
+  opacity: 0; }
+article .tbl-wrap.more-right::after { opacity: 1; }
+@keyframes tbl-peek { 0%, 100% { transform: none; } 45% { transform: translateX(-32px); } }
+article .tbl-wrap.tbl-peek > .tbl-scroll > table { animation: tbl-peek .9s ease-in-out 1; }
+@media (prefers-reduced-motion: reduce) { article .tbl-wrap.tbl-peek > .tbl-scroll > table { animation: none; } }
 /* tabular-nums 只加在「需要竖向对齐」的地方（表格、折清单的折号），不往 :root 加——
    正文散文里的数字用比例字形更自然，`2026` 在句中不该被撑开。 */
 article th, article td { border: 0; border-bottom: 1px solid var(--rule); padding: 8px 6px; text-align: left; line-height: 1.6; font-variant-numeric: tabular-nums; }

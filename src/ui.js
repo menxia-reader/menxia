@@ -11,6 +11,7 @@ import * as A from './anchor.js';
 import { demoApi, autoAnnotate } from './demo.js';
 import { buildIndex, searchIndex, prNumberOf, homeTabOf } from './search.js';
 import { decorateVerifyMarkers, countVerifyMarkers } from './verify.js';
+import { decorateTables } from './tablescroll.js';
 import { parseZhupiLink, buildRef, parseDeepLink, buildDeepLink, parseHappySession, resolveRelativeDocLink, parseFolderLink, isExternalHttp, PUBLIC_APP_URL } from './link.js';
 import { SERVICE_URL, PROD_SERVICE_URL } from './service-api.js';
 import { siblingFor, visibleDocs, getLang, setLang, variantOf } from './lang.js';
@@ -61,6 +62,7 @@ const AUTO = params.get('auto') === '1';
 // ?demo=1&svc=1：demo 走「门下服务」driver（demo.js 拦 fetch 伪造服务端），而不是 demoApi 桩
 const SVC = params.get('svc') === '1';
 // 手机档判定，与 style.css 的 `@media (max-width: 900px)` 同一条线（JS 只在少数行为分叉处读它）
+const TABLE_LABELS = { more: S.doc.tableMore, moreUnknown: S.doc.tableMoreUnknown };
 const isPhone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches;
 const api = DEMO && !SVC ? demoApi : gh;
 // 能力探测：store 的转发函数恒存在，`if (!api.x)` 探不出 driver 有没有这个口（M3c）
@@ -97,7 +99,7 @@ const BUILD_FILES = ['index.html', 'src/style.css', 'src/ui.js', 'src/github.js'
   'src/components/topbar.js', 'src/components/other-threads.js', 'src/components/zongpi-shown.js',
   'src/components/comment-body.js', 'src/components/folder-body.js', 'src/components/thread-view.js',
   'src/toc.js', 'src/components/outline.js', 'src/track.js', 'src/readsize.js', 'src/theme.js', 'src/rail.js',
-  'src/cols.js',
+  'src/cols.js', 'src/tablescroll.js',
   'src/slug.js', 'src/components/scroll-ends.js', 'src/components/image-view.js',
   'src/components/dashboard.js', 'src/components/nav-page.js',
   'src/diff.js', 'src/stale.js', 'src/components/diff-view.js',
@@ -667,8 +669,9 @@ function App() {
     if (!el || !cur?.pr || !docPath) return;
     const ref = viewed || cur.pr.head.sha; // null=head
     let dead = false;
+    let disposeTables = () => {};     // 宽表格横滑提示的观察者；换文档时解绑
     el.replaceChildren();
-    setVerifyN(0);                    // F13：切文档先清计数，取文/渲染后再据实设回
+    setVerifyN(0);                 // F13：切文档先清计数，取文/渲染后再据实设回
     const p = document.createElement('p');
     p.className = 'state';
     p.textContent = S.doc.loading;
@@ -706,6 +709,7 @@ function App() {
           });
           // 需核实标记：整本一起点；图片按各章自己的目录 base 逐段换（同一 ref）
           setVerifyN(decorateVerifyMarkers(el, S.verify.markerTip));
+          disposeTables = decorateTables(el, TABLE_LABELS);
           await Promise.all([...el.querySelectorAll('.chapter-section')].map((sec) =>
             hydrateRelativeImages(sec, { docPath: sec.dataset.chapter, ref, fetchBlobUrl: api.getFileBlobUrl })));
           if (dead) return;
@@ -731,6 +735,7 @@ function App() {
         el.innerHTML = renderMarkdown(text, { headingIds: true });
         // F13：渲染后在纯文本层给「需核实」标记加可见状态；返回本篇标记数供顶栏显示。
         setVerifyN(decorateVerifyMarkers(el, S.verify.markerTip));
+        disposeTables = decorateTables(el, TABLE_LABELS);
         await hydrateRelativeImages(el, { docPath, ref, fetchBlobUrl: api.getFileBlobUrl });
         if (dead) return;
         setDocTick((t) => t + 1);
@@ -771,7 +776,7 @@ function App() {
         el.appendChild(q);
       }
     })();
-    return () => { dead = true; };
+    return () => { dead = true; disposeTables(); };
   }, [cur?.pr?.number, docPath, viewed, readThrough]);
 
   // demo 自动划批（真实事件路径的冒烟）

@@ -420,6 +420,9 @@ export const S = deepFreeze({
     noMarkdown: '此折无 markdown 正文（代码 PR 的 diff 视图在北极星里）。',
     relLinkMissing: (path) => `这折里没有 ${path}`,
     imageMissing: (path) => `图取不到：${path}`,
+    // 宽表格横滑提示（src/tablescroll.js）：右侧还有几列没露全
+    tableMore: (n) => `→ 还有 ${n} 列`,
+    tableMoreUnknown: '→ 右滑看更多',
     mermaidAlt: 'mermaid 图',
     mermaidSource: '图源码',
     mermaidFailed: (msg) => `mermaid 渲染失败，显示源码：${msg}`,
