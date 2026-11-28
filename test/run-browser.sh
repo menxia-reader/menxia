@@ -60,7 +60,7 @@ run_page_once() {
   local pid=$!
   if [ "$budget" = "real" ]; then
     for _ in $(seq 1 90); do
-      grep -qE '\[(mm|svc)\] RESULT' "$log" 2>/dev/null && break
+      grep -qE '\[(mm|svc|tbl)\] RESULT' "$log" 2>/dev/null && break
       sleep 1
     done
   else
@@ -147,7 +147,7 @@ fi
 # 包装不改文字与涂归锚点、最后一列链接仍可命中。独立 [tbl] 标签，随 dom 档跑（零网络依赖）。
 if [ "$WHAT" = "all" ] || [ "$WHAT" = "dom" ] || [ "$WHAT" = "tbl" ]; then
   echo "── 宽表格横滑提示（390px：渐隐 + 还有 N 列 / 滚到底消失 / 窄表无提示 / 锚点不变）──"
-  run_page "http://127.0.0.1:$PORT/test/tablescroll.test.html" "$LOGDIR/tbl.log" 15000 "390,780"
+  run_page "http://127.0.0.1:$PORT/test/tablescroll.test.html" "$LOGDIR/tbl.log" real "390,780"   # 真时钟：虚拟时钟下模块加载间隙偶发零输出（pre-push 实测）
   grep -o '\[tbl\] [^"]*' "$LOGDIR/tbl.log" | sed 's/^/  /' || true
   RTBL=$(grep -o '\[tbl\] RESULT pass=[0-9]* fail=[0-9]*' "$LOGDIR/tbl.log" | tail -1)
   if [ "$RTBL" = "[tbl] RESULT pass=$TBL_EXPECT fail=0" ]; then echo "  ✔ $RTBL"; else echo "  ✖ ${RTBL:-没跑出结果}（期望 pass=$TBL_EXPECT fail=0）"; STATUS=1; fi
