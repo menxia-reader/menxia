@@ -242,6 +242,8 @@ export const S = deepFreeze({
     rationale: '理由：',
     context: '背景：',
     evidence: (kind) => `证据（${kind || '未注明'}）：`,
+    evidenceRef: '出处：',
+    more: (shown, total) => `只显示了前 ${shown} 条（共 ${total} 条），处理掉一些后点「刷新」看其余的。`,
     existingText: '目标原文：',
     expand: '展开全文',
     collapse: '收起',

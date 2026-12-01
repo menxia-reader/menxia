@@ -6,7 +6,7 @@
 // 幂等交给服务端（重复点 → replayed）；这里只在请求进行中禁用本条按钮，防手抖连发。
 import { html, useState, useEffect, useCallback, useRef } from '../../vendor/preact-standalone.mjs';
 import { listMemoryProposals, reviewMemoryProposal } from '../service-api.js';
-import { summarize, folded, staysPending } from '../memory-review.js';
+import { summarize, folded, staysPending, headerCounts } from '../memory-review.js';
 import { S } from '../strings.js';
 
 function Row({ item, onDone, onTokenDead }) {
@@ -45,7 +45,7 @@ function Row({ item, onDone, onTokenDead }) {
       ${s.previous && html`<p class="mem-meta mem-pre">${S.memReview.previous}${s.previous}</p>`}
       ${s.rationale && html`<p class="mem-meta mem-pre">${S.memReview.rationale}${s.rationale}</p>`}
       ${s.context && html`<p class="mem-meta mem-pre">${S.memReview.context}${s.context}</p>`}
-      ${s.evidenceQuote && html`<p class="mem-meta mem-pre">${S.memReview.evidence(s.evidenceKind)}${s.evidenceQuote}</p>`}
+      ${s.hasEvidence && html`<p class="mem-meta mem-pre">${S.memReview.evidence(s.evidenceKind)}${s.evidenceQuote}${s.evidenceRef && html`${s.evidenceQuote ? '\n' : ''}${S.memReview.evidenceRef}${s.evidenceRef}`}</p>`}
       <p class="mem-meta">${S.memReview.meta(s.source, s.receivedAt)}</p>
       ${s.target && html`<p class="mem-meta">${S.memReview.target}${s.target}</p>`}
       ${s.existingText && html`<p class="mem-meta mem-pre">${S.memReview.existingText}${s.existingText}</p>`}
@@ -72,7 +72,7 @@ export function MemoryReview({ onClose, onTokenDead }) {
     setState((x) => ({ ...x, loading: true, error: '' }));
     try {
       const r = await listMemoryProposals();
-      setState({ loading: false, items: Array.isArray(r?.items) ? r.items : [], gate: r?.gate === 'on' ? 'on' : 'off', error: '' });
+      setState({ loading: false, items: Array.isArray(r?.items) ? r.items : [], total: r?.total, hasMore: r?.has_more, gate: r?.gate === 'on' ? 'on' : 'off', error: '' });
     } catch (e) {
       if (e?.tokenDead && deadRef.current) { deadRef.current(); return; } // 401：交给 ui.js 走登录引导
       setState((x) => ({ ...x, loading: false, error: e?.message || String(e) }));
@@ -82,20 +82,23 @@ export function MemoryReview({ onClose, onTokenDead }) {
   // 回执仍是 queued（采纳）→ 原地标「已采纳」；其余（驳回 / 已被合并方推进）→ 从待审列表摘掉
   const onDone = (id, r) => setState((x) => ({
     ...x,
+    ...(!staysPending(r) && Number.isInteger(x.total) ? { total: x.total - 1 } : {}),
     items: !staysPending(r)
       ? x.items.filter((it) => it.id !== id)
       : x.items.map((it) => (it.id === id ? { ...it, owner_decision: r?.owner_decision || it.owner_decision } : it)),
   }));
+  const head = headerCounts({ total: state.total, has_more: state.hasMore }, state.items.length);
   return html`
     <div class="dash mem-review">
       <div class="dash-top">
-        <h2 class="dash-h">${S.memReview.title(state.items.length)}</h2>
+        <h2 class="dash-h">${S.memReview.title(head.total)}</h2>
         <span>
           <button class="btn-ghost" disabled=${state.loading} onClick=${load}>${S.memReview.reload}</button>
           <button class="btn-ghost" onClick=${onClose}>${S.memReview.close}</button>
         </span>
       </div>
       <p class="mem-meta">${state.gate === 'on' ? S.memReview.gateOn : S.memReview.gateOff}</p>
+      ${head.more && html`<p class="mem-meta">${S.memReview.more(state.items.length, head.total)}</p>`}
       ${state.error && html`<p class="mem-err" role="alert">${state.error}</p>`}
       ${state.loading && html`<p class="mem-meta">${S.memReview.loading}</p>`}
       ${!state.loading && !state.error && !state.items.length && html`<p class="mem-meta">${S.memReview.empty}</p>`}

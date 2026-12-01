@@ -1,7 +1,7 @@
 // F1：门下网页里审记忆提案（采纳 / 驳回）。服务端接口见 menxia-service docs/DECISIONS.md D-32。
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -171,4 +171,48 @@ test('401（tokenDead）走登录引导：组件把 tokenDead 交给 ui.js，ui.
   assert.match(comp, /const load = useCallback\([\s\S]*?\n  \}, \[\]\);/, 'load 不依赖每次渲染都变的回调（否则父组件一渲染就重取）');
   const ui = readFileSync(join(ROOT, 'src/ui.js'), 'utf8');
   assert.match(ui, /<\$\{MemoryReview\} onClose=\$\{\(\) => setMem\(false\)\}\s+onTokenDead=\$\{\(\) => \{ setMem\(false\); gh\.clearToken\(\); setPhase\('setup'\); setSetupMsg\(S\.setup\.tokenDead\); \}\}/);
+});
+
+// 复审 agy R2-F1-2：observed（只有 ref）和无 quote 的 inferred 也要显示证据行
+test('summarize：observed / 无 quote 的 inferred 也给证据（种类 + 出处 ref）', () => {
+  const ob = mr.summarize(item({ untrusted: { evidence: { kind: 'observed', ref: 'session 2026-11-10 #42' } } }));
+  assert.equal(ob.evidenceKind, '观察');
+  assert.equal(ob.evidenceRef, 'session 2026-11-10 #42');
+  assert.equal(ob.hasEvidence, true);
+  const inf = mr.summarize(item({ untrusted: { evidence: { kind: 'inferred' } } }));
+  assert.equal(inf.evidenceKind, '推断');
+  assert.equal(inf.hasEvidence, true);
+  assert.equal(mr.summarize(item({ untrusted: { evidence: { kind: 'user_quote', quote: 'q', ref: 'r‮' } } })).evidenceRef, 'r');
+  assert.equal(mr.summarize(item({ untrusted: {} })).hasEvidence, false);
+  const comp = readFileSync(join(ROOT, 'src/components/memory-review.js'), 'utf8');
+  assert.match(comp, /\$\{s\.hasEvidence && html`/, '证据行按 hasEvidence 渲染，不再只看 quote');
+  assert.match(comp, /\$\{S\.memReview\.evidenceRef\}\$\{s\.evidenceRef\}/, '证据行要显示 ref（「出处：」+ ref）');
+});
+
+// 复审 agy R2-F1-3：源码里不留裸双向控制符（Trojan Source），需要时写 \uXXXX 转义
+test('src/ 下的源码不含裸 Unicode 双向控制符', () => {
+  const re = /[‪-‮⁦-⁩‎‏]/;
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((f) => {
+    const p = join(d, f.name);
+    if (f.isDirectory()) return walk(p);
+    return /\.(m?js|html|css)$/.test(f.name) ? [p] : [];
+  });
+  const bad = walk(join(ROOT, 'src')).filter((p) => re.test(readFileSync(p, 'utf8')));
+  assert.deepEqual(bad, []);
+  // 转义后仍然剥得掉
+  assert.equal(mr.summarize(item({ untrusted: { title: 'a‪b‫c‬d‭e‮f⁦g⁧h⁨i⁩j‎k‏l' } })).title, 'abcdefghijkl');
+});
+
+// 复审 Fable R2-F1-4：标题用服务端 total；has_more 时提示只显示了前若干条
+test('headerCounts：标题用 total；has_more 时提示；total 缺失 / 异常时退回已显示条数', () => {
+  assert.deepEqual(mr.headerCounts({ total: 230, has_more: true }, 200), { total: 230, more: true });
+  assert.deepEqual(mr.headerCounts({ total: 3, has_more: false }, 3), { total: 3, more: false });
+  assert.deepEqual(mr.headerCounts({}, 5), { total: 5, more: false });
+  assert.deepEqual(mr.headerCounts({ total: 'x', has_more: true }, 5), { total: 5, more: false });
+  assert.deepEqual(mr.headerCounts({ total: 2, has_more: false }, 5), { total: 5, more: false });
+  const comp = readFileSync(join(ROOT, 'src/components/memory-review.js'), 'utf8');
+  assert.match(comp, /total: r\?\.total, hasMore: r\?\.has_more/, '列表加载要留下 total / has_more');
+  assert.match(comp, /headerCounts\(/);
+  assert.match(comp, /S\.memReview\.more\(/);
+  assert.match(comp, /total: x\.total - 1/, '摘掉一条时 total 跟着减');
 });
