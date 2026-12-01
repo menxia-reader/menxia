@@ -220,12 +220,33 @@ export const S = deepFreeze({
     settings: '设置 · 钥匙',
     dash: '总览',
     dashTitle: '按项目摊开待审的折，看谁等谁、谁盖了谁',
+    memory: '记忆提案',
+    memoryTitle: '审 AI 交来的记忆提案：采纳或驳回',
     railGrip: '拖动调整清单栏宽度，双击复位',
   },
 
   // 总览（F16）：按项目分组 + 等谁 + 折间关系。
   // 「等谁」的取值来自写入侧词表（`menxia-mcp/src/track.ts`），这边**只认前缀不认取值**，
   // 所以文案一律拿原值插进去（`等你拍` / `等你读` / …），认不出的新值照样显示不丢。
+  // 记忆提案审阅（F1，menxia-service D-30）。提案正文是 AI 交来的不可信文本，界面只当纯文本显示。
+  memReview: {
+    title: (n) => `记忆提案 · 待审 ${n} 条`,
+    reload: '刷新',
+    close: '回读折',
+    loading: '正在取记忆提案…',
+    empty: '没有待审的记忆提案。',
+    gateOn: '合并闸门已开：只有你采纳的提案才会被合并 agent 领取。',
+    gateOff: '合并闸门未开：合并 agent 仍自动领取；你驳回的提案不会再被领取。',
+    sensitive: '敏感',
+    previous: '原结论：',
+    target: '目标：',
+    meta: (source, at) => `来源 ${source || '未知'} · 提交于 ${at}`,
+    accept: '采纳',
+    reject: '驳回',
+    reasonPh: '驳回理由（可不填）',
+    confirmReject: '确认驳回',
+    cancel: '取消',
+  },
   dash: {
     title: (n) => `总览 · 待审 ${n} 折`,
     close: '回读折',

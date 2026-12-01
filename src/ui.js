@@ -34,6 +34,7 @@ import { assembleCarry } from './carry.js';
 import { Outline, ChapterList, ChapterRail } from './components/outline.js';
 import { ScrollEnds, scroller } from './components/scroll-ends.js';
 import { Dashboard } from './components/dashboard.js';
+import { MemoryReview } from './components/memory-review.js';
 import { NavPage } from './components/nav-page.js';
 import { DiffView } from './components/diff-view.js';
 import { parseDiffParam, diffParam } from './diff.js';
@@ -102,6 +103,7 @@ const BUILD_FILES = ['index.html', 'src/style.css', 'src/ui.js', 'src/github.js'
   'src/cols.js', 'src/tablescroll.js',
   'src/slug.js', 'src/components/scroll-ends.js', 'src/components/image-view.js',
   'src/components/dashboard.js', 'src/components/nav-page.js',
+  'src/memory-review.js', 'src/components/memory-review.js',
   'src/diff.js', 'src/stale.js', 'src/components/diff-view.js',
   // verify.js 是**存量漏网**（F13 那次就没登记，不是本次改动带来的），由 build-files.test.js 揪出来
   'src/verify.js',
@@ -216,6 +218,8 @@ function App() {
   const [tab, setTab] = useState('open');        // open=待审 / done=已画可（归档，只读）
   const [qian, setQianState] = useState(params.get('qian') || null); // 「按签」视图选中的签，null=三栏
   const [dash, setDash] = useState(params.get('dash') === '1');   // F16 总览：按项目摊开待审折，看谁等谁、谁盖了谁。?dash=1 直开（截图用）
+  const [mem, setMem] = useState(params.get('mem') === '1');      // F1 记忆提案审阅（只在门下服务数据源下有入口）。?mem=1 直开
+  const memShown = mem && !dash && BACKEND === 'service';
   // 手机目录页（三层导航的第二层：折清单 → 这里 → 正文）。只有 ≤900 的底栏能把它拨开，
   // 桌面读不到那颗钮，所以这个 state 在宽屏上恒 false；显隐规则也整套关在 ≤900 里，
   // 万一从窄屏拉宽（iPad 转屏），正文照常回来，不会卡在一个桌面上没入口的页面里。
@@ -2027,7 +2031,7 @@ function App() {
     ${/* `reading` 只喂 ≤900 的手机档：那一档把清单页与阅读页做成二选一（见 style.css
          「手机二级菜单」那段），桌面完全不读这个 class。总览(dash)也算「进去了」——
          它渲在 main 里，不跟着切的话点开总览会被清单顶到屏幕外。 */ ''}
-    <div id="app" class=${(cur || dash ? 'reading' : '') + (navOpen ? ' navpage' : '')}
+    <div id="app" class=${(cur || dash || memShown ? 'reading' : '') + (navOpen ? ' navpage' : '')}
       ${/* 三栏宽度都以 CSS 变量写在这里（同 --read-scale 的先例）：JS 不碰具体样式，
            改版式时只动 style.css。null＝没拖过，那一栏交还给 CSS 的响应式默认。 */ ''}
       style=${appliedRail == null
@@ -2042,9 +2046,10 @@ function App() {
         onQuery=${(v) => { setQ(v); if (hits) setHits(null); }}
         onSearch=${runSearch} onClearSearch=${clearSearch} onJumpToHit=${jumpToHit}
         closedPrs=${closedPrs}
-        onTab=${(t) => { setTab(t); setDash(false); if (t === 'closed') loadClosed(); }} onOpenPR=${(pr) => { setDash(false); openPR(pr); }}
-        onOpenElsewhere=${(pr, t) => { setTab(t); setDash(false); openPR(pr); }}
-        onDash=${() => setDash((d) => !d)}
+        onTab=${(t) => { setTab(t); setDash(false); setMem(false); if (t === 'closed') loadClosed(); }} onOpenPR=${(pr) => { setDash(false); setMem(false); openPR(pr); }}
+        onOpenElsewhere=${(pr, t) => { setTab(t); setDash(false); setMem(false); openPR(pr); }}
+        onDash=${() => { setMem(false); setDash((d) => !d); }}
+        onMemory=${BACKEND === 'service' && gh.getToken() ? () => { setDash(false); setMem((m) => !m); } : null}
         onSettings=${() => { setPhase('setup'); setSetupMsg(''); }}
         onGripDown=${onGripDown} onGripReset=${onGripReset}
         onStale=${can('requestRefresh') ? (pr) => {
@@ -2099,6 +2104,7 @@ function App() {
               openPR(target);
             }}
             onClose=${() => setDash(false)} />`}
+        ${memShown && html`<${MemoryReview} onClose=${() => setMem(false)} />`}
         ${navOpen && cur && html`
           <${NavPage} chapters=${navChapters} outline=${outlineItems}
             onFolders=${backToList}
@@ -2113,7 +2119,7 @@ function App() {
             loadText=${(no, path) => api.getFileText(path, `${cur.pr.number}@${no}`)}
             onPick=${(a, b) => { if (a !== b) setDiff({ a, b }); }}
             onClose=${() => setDiff(null)} />`}
-        <div class=${'work' + (dash || (diff && cur) ? ' work-hidden' : '')} onClick=${onAnchorClick}>
+        <div class=${'work' + (dash || memShown || (diff && cur) ? ' work-hidden' : '')} onClick=${onAnchorClick}>
         <div class="stage-row">
           ${cur?.docs?.length > 1 && useChapterList && html`
             <${ChapterRail} chapters=${chapters} onOpenChapter=${openChapter} />`}

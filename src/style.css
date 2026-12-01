@@ -1473,6 +1473,16 @@ article a img { cursor: pointer; }   /* 包在链接里的图走链接，别谎�
 .dash-row.zombie { opacity: .55; }
 .dash-row.zombie .dash-title { text-decoration: line-through; text-decoration-color: var(--ink-soft); }
 .dash-row-head { display: flex; align-items: baseline; gap: 10px; }
+/* 记忆提案审阅（F1）：沿用总览的目录体；正文是不可信纯文本，保留换行、长串可断 */
+.mem-list { list-style: none; padding: 0; margin: 14px 0 0; max-width: var(--main-w); }
+.mem-row { padding: 14px 0; border-bottom: 1px solid var(--line, rgba(0,0,0,.08)); }
+.mem-op, .mem-tag { font-size: .85em; opacity: .7; white-space: nowrap; }
+.mem-statement { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 4px; }
+.mem-meta { font-size: .85em; opacity: .7; margin: 2px 0; overflow-wrap: anywhere; }
+.mem-accepted { opacity: 1; }
+.mem-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.mem-reason { flex: 1 1 220px; min-width: 0; }
+.mem-err { color: var(--zhu, #b22); font-size: .9em; margin: 6px 0 0; }
 .dash-num { font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--ink-soft); flex: none; min-width: 3.2em; }
 .dash-title {
   font-family: var(--songti); font-size: 16px; line-height: 1.5; color: var(--ink);
