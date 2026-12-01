@@ -25,8 +25,11 @@ import { CONTEXT_MAX } from './anchor.js';
 // `?service=staging` 写进 localStorage 并生效（OAuth 回调页 oauth.html 不带这个参数，靠落盘接上），
 // `?service=prod`（或任何非白名单值）清掉覆盖。没有覆盖时恒为正式地址——正式用户零影响。
 // 覆盖生效时 token 存另一把 key：正式 token 绝不会被当 Bearer 发给 staging，反之亦然。
-export const PROD_SERVICE_URL = 'https://menxia-service.menxia-service.workers.dev';
-export const STAGING_SERVICE_URL = 'https://menxia-service-staging.menxia-service.workers.dev';
+// 2026-12 起服务换到 menxia.cc（menxia-service docs/DECISIONS.md D-29）。旧 workers.dev 只用于识别历史正文里的
+// `/r/rv_…` 短链（仍算内链），网页本身不再向旧域发任何请求。
+export const PROD_SERVICE_URL = 'https://menxia.cc';
+export const STAGING_SERVICE_URL = 'https://staging.menxia.cc';
+export const LEGACY_SERVICE_URLS = ['https://menxia-service.menxia-service.workers.dev'];
 const SERVICE_OVERRIDES = { staging: STAGING_SERVICE_URL };
 export const SERVICE_OVERRIDE_KEY = 'menxia.svc.service';
 export function resolveServiceUrl(search, store) {

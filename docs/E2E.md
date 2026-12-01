@@ -14,7 +14,7 @@
 ```
 
 - 本仓脚本**不读** token 文件、**不打印** token（输出里出现会被替换成 `<token>`）。
-- `run.mjs` 只在 `MENXIA_E2E_URL` 恰好是 `https://menxia-service-staging.menxia-service.workers.dev` 时才跑，否则直接拒跑，因为用例会 reset 数据。
+- `run.mjs` 只在 `MENXIA_E2E_URL` 恰好是 staging（`STAGING_SERVICE_URL`，2026-12 起为 `https://staging.menxia.cc`，menxia-service D-29）时才跑，否则直接拒跑，因为用例会 reset 数据。
 - 退出码：0 全过；1 有失败；3 没有失败但有 PENDING（依赖的 staging 钩子没上线返回 404，**不算通过**）。
 - 输出逐行为 `[e2e] PASS|FAIL|PENDING <用例> — 细节`，最后一行是 `[e2e] RESULT pass= fail= pending=`。FAIL 会附带页面现场（地址、题签、提示条、被拦下的 `window.open`）。
 - 页面用 `?service=staging` 打开：服务地址覆盖只认白名单名字，token 存在 `menxia.svc.auth.staging`，和正式 token 的 key 分开（见 `src/service-api.js`）。

@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFolderLink, isExternalHttp, PUBLIC_APP_URL } from '../src/link.js';
 
-const PROD = 'https://menxia-service.menxia-service.workers.dev';
-const STAGING = 'https://menxia-service-staging.menxia-service.workers.dev';
+const PROD = 'https://menxia.cc';
+const STAGING = 'https://staging.menxia.cc';
+const LEGACY = 'https://menxia-service.menxia-service.workers.dev';
 const RV = 'rv_01M8D6VDTCFQMR76J0SP1J94S1';
 const ctx = { serviceOrigins: [PROD], appUrls: ['http://127.0.0.1:4188/index.html', PUBLIC_APP_URL] };
 
@@ -20,6 +21,13 @@ test('服务短链：别的主机 / 坏 id / 别的路径一律不认', () => {
   assert.equal(parseFolderLink(`${PROD}/api/v1/reviews/${RV}`, ctx), null);
   assert.equal(parseFolderLink(`${STAGING}/r/${RV}`, ctx), null, 'staging 只在覆盖生效时才进 serviceOrigins');
   assert.equal(parseFolderLink(`${STAGING}/r/${RV}`, { ...ctx, serviceOrigins: [PROD, STAGING] })?.prNumber, RV);
+});
+
+test('D-29：旧 workers.dev 短链在 serviceOrigins 带上 LEGACY_SERVICE_URLS 时仍算那一折', async () => {
+  const { LEGACY_SERVICE_URLS } = await import('../src/service-api.js');
+  assert.deepEqual(LEGACY_SERVICE_URLS, [LEGACY]);
+  assert.equal(parseFolderLink(`${LEGACY}/r/${RV}`, ctx), null, '不带旧域时不认');
+  assert.equal(parseFolderLink(`${LEGACY}/r/${RV}`, { ...ctx, serviceOrigins: [PROD, ...LEGACY_SERVICE_URLS] })?.prNumber, RV);
 });
 
 test('网页直达链 ?pr=：公开站 / 当前页 / 相对 ?pr= 都认，带 path/line', () => {
