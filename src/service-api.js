@@ -614,6 +614,28 @@ export async function requestRefresh(id, note = '') {
   }
 }
 
+// ───────────────────────── 记忆提案审阅（F1，menxia-service D-32）─────────────────────────
+// 只有 owner 能看能点（服务端 403）。列表里写入方原文在 item.untrusted，渲染端只当纯文本。
+// 服务端幂等：同一动作重复点 → 200 replayed；采纳后可改驳回；已结案 / 合并方在处理 → 409。
+function memoryReviewError(err) {
+  if (err?.status === 403) err.message = '只有门下 owner 能审记忆提案';
+  else if (err?.status === 409 && err.code === 'proposal_closed') err.message = '这条提案已经结案，不能再改';
+  else if (err?.status === 409) err.message = '合并 agent 已经在处理这条，网页上不能再改';
+  return err;
+}
+/** /me：owner 判定（is_admin）用来决定「记忆提案」入口显不显示 */
+export const getMe = () => json('/me');
+export async function listMemoryProposals() {
+  try { return await json('/me/memory-proposals'); } catch (err) { throw memoryReviewError(err); }
+}
+export async function reviewMemoryProposal(id, decision, reason = '') {
+  if (decision !== 'accepted' && decision !== 'rejected') throw new Error(`bad decision: ${decision}`);
+  const r = String(reason || '').trim().slice(0, 500);
+  try {
+    return await post(`/me/memory-proposals/${encodeURIComponent(id)}/review`, r ? { decision, reason: r } : { decision });
+  } catch (err) { throw memoryReviewError(err); }
+}
+
 /** 最新一条「更新」请求或 null。列表按 created_at 倒序（openapi），取第一条。 */
 export const latestRefresh = (id) =>
   json(`/reviews/${encodeURIComponent(id)}/refresh-requests`).then((r) => r?.items?.[0] || null);
