@@ -228,7 +228,7 @@ export const S = deepFreeze({
   // 总览（F16）：按项目分组 + 等谁 + 折间关系。
   // 「等谁」的取值来自写入侧词表（`menxia-mcp/src/track.ts`），这边**只认前缀不认取值**，
   // 所以文案一律拿原值插进去（`等你拍` / `等你读` / …），认不出的新值照样显示不丢。
-  // 记忆提案审阅（F1，menxia-service D-30）。提案正文是 AI 交来的不可信文本，界面只当纯文本显示。
+  // 记忆提案审阅（F1，menxia-service D-32）。提案正文是 AI 交来的不可信文本，界面只当纯文本显示。
   memReview: {
     title: (n) => `记忆提案 · 待审 ${n} 条`,
     reload: '刷新',
@@ -239,6 +239,12 @@ export const S = deepFreeze({
     gateOff: '合并闸门未开：合并 agent 仍自动领取；你驳回的提案不会再被领取。',
     sensitive: '敏感',
     previous: '原结论：',
+    rationale: '理由：',
+    context: '背景：',
+    evidence: (kind) => `证据（${kind || '未注明'}）：`,
+    existingText: '目标原文：',
+    expand: '展开全文',
+    collapse: '收起',
     target: '目标：',
     meta: (source, at) => `来源 ${source || '未知'} · 提交于 ${at}`,
     accept: '采纳',

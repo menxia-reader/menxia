@@ -1,4 +1,4 @@
-// F1：门下网页里审记忆提案（采纳 / 驳回）。服务端接口见 menxia-service docs/DECISIONS.md D-30。
+// F1：门下网页里审记忆提案（采纳 / 驳回）。服务端接口见 menxia-service docs/DECISIONS.md D-32。
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -68,11 +68,10 @@ const item = (over = {}) => ({
   ...over,
 });
 
-test('summarize：来源、时间、摘要、目标都转成纯字符串；正文过长截断', () => {
+test('summarize：来源、时间、摘要、目标都转成纯字符串；正文不截断（折叠交给 folded）', () => {
   const s = mr.summarize(item({ untrusted: { ...item().untrusted, statement: '长'.repeat(1000) } }));
   assert.equal(s.title, 'T');
-  assert.equal(s.statement.length <= 401, true);
-  assert.equal(s.statement.endsWith('…'), true);
+  assert.equal(s.statement.length, 1000);
   assert.equal(s.target, 'projects/wren.md');
   assert.equal(s.source, 'duet · Claude · grant-abc');
   assert.equal(s.receivedAt, '2026-12-01T08:00:00Z');
@@ -98,4 +97,78 @@ test('渲染安全：审阅组件不走 HTML / Markdown sink，不生成链接',
   for (const bad of ['innerHTML', 'dangerouslySetInnerHTML', 'renderMarkdown', 'CommentBody', 'href=', 'insertAdjacentHTML']) {
     assert.equal(src.includes(bad), false, `memory-review.js 不该出现 ${bad}`);
   }
+});
+
+test('summarize：完整展示理由、背景、证据、目标原文（复审 agy F1-02），过长不丢字', () => {
+  const long = '尾'.repeat(600) + '藏在最后的关键句';
+  const s = mr.summarize(item({ untrusted: { ...item().untrusted, statement: long, previous: long,
+    rationale: 'Charlie 明确要求', context: '2026-11-10 晚的会话',
+    evidence: { kind: 'user_quote', quote: '以后都这样' }, target: { file: 'p.md', existing_text: '旧：按日期命名' } } }));
+  assert.equal(s.statement, long);
+  assert.equal(s.previous, long);
+  assert.equal(s.rationale, 'Charlie 明确要求');
+  assert.equal(s.context, '2026-11-10 晚的会话');
+  assert.equal(s.evidenceKind, '用户原话');
+  assert.equal(s.evidenceQuote, '以后都这样');
+  assert.equal(s.existingText, '旧：按日期命名');
+  assert.equal(mr.summarize(item({ untrusted: { evidence: { kind: 'inferred', quote: 'q' } } })).evidenceKind, '推断');
+  assert.equal(mr.summarize(item({ untrusted: { evidence: 'x', target: [1] } })).evidenceQuote, '');
+});
+
+test('folded：超过 FOLD_AT 默认折叠、展开后给全文；短文不折叠', () => {
+  const long = '字'.repeat(mr.FOLD_AT + 50) + '末尾';
+  const f = mr.folded(long, false);
+  assert.equal(f.long, true);
+  assert.equal(f.text.length, mr.FOLD_AT + 1);
+  assert.equal(mr.folded(long, true).text, long);
+  assert.deepEqual(mr.folded('短', false), { text: '短', long: false });
+});
+
+test('summarize：去掉双向控制符（RLO 等）', () => {
+  const s = mr.summarize(item({ untrusted: { title: 'a\u202Eb\u2066c', statement: 'x\u200Fy' } }));
+  assert.equal(s.title, 'abc');
+  assert.equal(s.statement, 'xy');
+});
+
+test('memoryEntryVisible：只给 owner（/me is_admin===true）；拿不到 / 非 owner / demo / GitHub 源 / 未登录都不显示', () => {
+  const base = { demo: false, backend: 'service', token: 'A1', me: { is_admin: true } };
+  assert.equal(mr.memoryEntryVisible(base), true);
+  assert.equal(mr.memoryEntryVisible({ ...base, me: null }), false);
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: false } }), false);
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: 1 } }), false);
+  assert.equal(mr.memoryEntryVisible({ ...base, demo: true }), false, 'demo 永不打正式服务');
+  assert.equal(mr.memoryEntryVisible({ ...base, backend: 'github' }), false);
+  assert.equal(mr.memoryEntryVisible({ ...base, token: '' }), false);
+});
+
+test('staysPending：只有回执仍 queued 的留在待审列表', () => {
+  assert.equal(mr.staysPending({ status: 'queued' }), true);
+  for (const st of ['rejected', 'merged', 'claimed', 'expired', undefined]) assert.equal(mr.staysPending({ status: st }), false, String(st));
+});
+
+test('getMe：GET /me，带第一方 bearer', async () => {
+  stubFetch(() => res(200, { id: 'u1', is_admin: true }));
+  const me = await svc.getMe();
+  assert.equal(calls[0].url, `${svc.API_BASE}/me`);
+  assert.equal(me.is_admin, true);
+});
+
+test('ui.js 接线：入口与直开都走 memoryEntryVisible；DiffView 不与审阅页重叠；返回清单 / 可能过时会关掉审阅页', () => {
+  const ui = readFileSync(join(ROOT, 'src/ui.js'), 'utf8');
+  assert.match(ui, /const memEntry = memoryEntryVisible\(\{ demo: DEMO, backend: BACKEND, token: gh\.getToken\(\), me \}\)/);
+  assert.match(ui, /const memShown = mem && !dash && memEntry;/);
+  assert.match(ui, /onMemory=\$\{memEntry \?/);
+  assert.match(ui, /\$\{diff && cur && !dash && !memShown && html`/);
+  assert.match(ui, /const backToList = \(\) => \{(?:\n[^\n]*){0,2}setDash\(false\); setMem\(false\)/);
+  assert.match(ui, /onStale=\$\{can\('requestRefresh'\) \? \(pr\) => \{\n\s*setDash\(false\); setMem\(false\);/);
+});
+
+test('401（tokenDead）走登录引导：组件把 tokenDead 交给 ui.js，ui.js 清 token 回 setup（复审 agy F1-07）', () => {
+  const comp = readFileSync(join(ROOT, 'src/components/memory-review.js'), 'utf8');
+  assert.match(comp, /export function MemoryReview\(\{ onClose, onTokenDead \}\)/);
+  assert.match(comp, /if \(e\?\.tokenDead && onTokenDead\) \{ onTokenDead\(\); return; \}/);     // Row（按钮）
+  assert.match(comp, /if \(e\?\.tokenDead && deadRef\.current\) \{ deadRef\.current\(\); return; \}/); // 列表加载
+  assert.match(comp, /const load = useCallback\([\s\S]*?\n  \}, \[\]\);/, 'load 不依赖每次渲染都变的回调（否则父组件一渲染就重取）');
+  const ui = readFileSync(join(ROOT, 'src/ui.js'), 'utf8');
+  assert.match(ui, /<\$\{MemoryReview\} onClose=\$\{\(\) => setMem\(false\)\}\s+onTokenDead=\$\{\(\) => \{ setMem\(false\); gh\.clearToken\(\); setPhase\('setup'\); setSetupMsg\(S\.setup\.tokenDead\); \}\}/);
 });

@@ -1,28 +1,61 @@
-// 记忆提案审阅（F1，menxia-service D-30）：把服务端列表项转成**纯字符串**的摘要。
+// 记忆提案审阅（F1，menxia-service D-32）：把服务端列表项转成**纯字符串**的摘要。
 //
 // 写入方（AI）交来的字段都是不可信文本：类型可能不对、可能夹带 HTML / Markdown / 链接。
-// 这里只做「取字符串、截断」，不做任何解析；渲染端（components/memory-review.js）只当文本节点插。
-const str = (v) => (typeof v === 'string' ? v : '');
-const clip = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
+// 这里只做「取字符串、去掉双向控制符」，不做任何解析；渲染端（components/memory-review.js）只当文本节点插。
+// 不截断丢字：审阅要看全文（理由、背景、证据、目标原文），过长的正文由渲染端折叠 + 「展开全文」。
+// 去掉 Unicode 双向控制符（U+202A–202E、U+2066–2069、U+200E/200F），防 RLO 之类把显示顺序倒过来骗人
+const BIDI = /[‪-‮⁦-⁩‎‏]/g;
+const str = (v) => (typeof v === 'string' ? v.replace(BIDI, '') : '');
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/** 正文超过这个长度时默认折叠，给「展开全文」 */
+export const FOLD_AT = 400;
 
 const OP = { add: '新增', correct: '更正', retract: '撤回' };
+const EVIDENCE = { user_quote: '用户原话', inferred: '推断' };
 
 export function summarize(item) {
-  const u = item?.untrusted || {};
+  const u = obj(item?.untrusted);
   const purged = Boolean(item?.purged);
-  const target = u.target && typeof u.target === 'object' ? str(u.target.file) : '';
-  const source = [str(u.source && typeof u.source === 'object' ? u.source.agent : ''), str(item?.client?.name) || str(item?.client?.id), str(item?.writer_id)]
+  const target = obj(u.target);
+  const evidence = obj(u.evidence);
+  const source = [str(obj(u.source).agent), str(item?.client?.name) || str(item?.client?.id), str(item?.writer_id)]
     .filter(Boolean).join(' · ');
+  const evKind = str(evidence.kind);
   return {
     id: str(item?.id),
+    status: str(item?.status),
     op: OP[item?.op] || str(item?.op),
     sensitive: item?.sensitivity === 'sensitive',
-    title: clip(str(u.title), 200),
-    statement: purged ? '（正文已按保留期清除）' : clip(str(u.statement), 400),
-    previous: clip(str(u.previous), 400),
-    target,
+    purged,
+    title: str(u.title),
+    statement: purged ? '（正文已按保留期清除）' : str(u.statement),
+    previous: str(u.previous),
+    rationale: str(u.rationale),
+    context: str(u.context),
+    evidenceKind: EVIDENCE[evKind] || evKind,
+    evidenceQuote: str(evidence.quote),
+    target: str(target.file),
+    existingText: str(target.existing_text),
     source,
     receivedAt: str(item?.received_at),
     decision: item?.owner_decision === 'accepted' ? '已采纳，等合并 agent 领取' : null,
   };
 }
+
+/** 折叠显示：超过 FOLD_AT 且未展开时只露前 FOLD_AT 字 */
+export function folded(text, expanded) {
+  const s = str(text);
+  return { text: !expanded && s.length > FOLD_AT ? s.slice(0, FOLD_AT) + '…' : s, long: s.length > FOLD_AT };
+}
+
+/**
+ * 「记忆提案」入口显不显示：只给门下 owner（/me 的 is_admin === true；拿不到 = 不显示）。
+ * demo 模式一律不显示：组件直连 service-api，demo 下点进去会打到正式服务。
+ */
+export function memoryEntryVisible({ demo, backend, token, me }) {
+  return !demo && backend === 'service' && Boolean(token) && me?.is_admin === true;
+}
+
+/** 审阅回执之后这一行还留不留在待审列表：只有仍是 queued 的留下（已采纳等领取） */
+export const staysPending = (r) => r?.status === 'queued';

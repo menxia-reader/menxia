@@ -1480,6 +1480,9 @@ article a img { cursor: pointer; }   /* 包在链接里的图走链接，别谎�
 .mem-statement { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 4px; }
 .mem-meta { font-size: .85em; opacity: .7; margin: 2px 0; overflow-wrap: anywhere; }
 .mem-accepted { opacity: 1; }
+.mem-pre { white-space: pre-wrap; unicode-bidi: isolate; }
+.mem-statement { unicode-bidi: isolate; }
+.mem-more { font-size: .85em; padding: 0 4px; }
 .mem-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .mem-reason { flex: 1 1 220px; min-width: 0; }
 .mem-err { color: var(--zhu, #b22); font-size: .9em; margin: 6px 0 0; }

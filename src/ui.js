@@ -13,7 +13,7 @@ import { buildIndex, searchIndex, prNumberOf, homeTabOf } from './search.js';
 import { decorateVerifyMarkers, countVerifyMarkers } from './verify.js';
 import { decorateTables } from './tablescroll.js';
 import { parseZhupiLink, buildRef, parseDeepLink, buildDeepLink, parseHappySession, resolveRelativeDocLink, parseFolderLink, isExternalHttp, PUBLIC_APP_URL } from './link.js';
-import { SERVICE_URL, PROD_SERVICE_URL, LEGACY_SERVICE_URLS } from './service-api.js';
+import { SERVICE_URL, PROD_SERVICE_URL, LEGACY_SERVICE_URLS, getMe } from './service-api.js';
 import { siblingFor, visibleDocs, getLang, setLang, variantOf } from './lang.js';
 import { getReadStep, setReadStep, scaleOf, clampStep } from './readsize.js';
 import {
@@ -35,6 +35,7 @@ import { Outline, ChapterList, ChapterRail } from './components/outline.js';
 import { ScrollEnds, scroller } from './components/scroll-ends.js';
 import { Dashboard } from './components/dashboard.js';
 import { MemoryReview } from './components/memory-review.js';
+import { memoryEntryVisible } from './memory-review.js';
 import { NavPage } from './components/nav-page.js';
 import { DiffView } from './components/diff-view.js';
 import { parseDiffParam, diffParam } from './diff.js';
@@ -219,7 +220,16 @@ function App() {
   const [qian, setQianState] = useState(params.get('qian') || null); // 「按签」视图选中的签，null=三栏
   const [dash, setDash] = useState(params.get('dash') === '1');   // F16 总览：按项目摊开待审折，看谁等谁、谁盖了谁。?dash=1 直开（截图用）
   const [mem, setMem] = useState(params.get('mem') === '1');      // F1 记忆提案审阅（只在门下服务数据源下有入口）。?mem=1 直开
-  const memShown = mem && !dash && BACKEND === 'service';
+  const [me, setMe] = useState(null);           // /me（只取 is_admin 决定记忆提案入口）；拿不到 = null = 不显示
+  const memEntry = memoryEntryVisible({ demo: DEMO, backend: BACKEND, token: gh.getToken(), me });
+  const memShown = mem && !dash && memEntry;
+  // 登录态变了（phase 切换）就重取一次 /me；demo / GitHub 源 / 未登录不发请求
+  useEffect(() => {
+    if (DEMO || BACKEND !== 'service' || !gh.getToken()) { setMe(null); return; }
+    let dead = false;
+    getMe().then((m) => { if (!dead) setMe(m && typeof m === 'object' ? m : null); }, () => { if (!dead) setMe(null); });
+    return () => { dead = true; };
+  }, [phase]);
   // 手机目录页（三层导航的第二层：折清单 → 这里 → 正文）。只有 ≤900 的底栏能把它拨开，
   // 桌面读不到那颗钮，所以这个 state 在宽屏上恒 false；显隐规则也整套关在 ≤900 里，
   // 万一从窄屏拉宽（iPad 转屏），正文照常回来，不会卡在一个桌面上没入口的页面里。
@@ -1699,7 +1709,7 @@ function App() {
   // P0：进折时压过栈（手机档）就走 history.back()，与侧滑返回同一条路——栈不漂、清单回原位。
   const backToList = () => {
     if (history.state?.menxia === 'folder') { history.back(); return; }
-    toTop(); setNavOpen(false); setCur(null); setDocPath(null); setDash(false);
+    toTop(); setNavOpen(false); setCur(null); setDocPath(null); setDash(false); setMem(false);
   };
   // 这折里没有篇也没有节时，目录页只剩一行「‹ 全部折子」——那是个死胡同页，
   // 不如让「‹ 目录」直接回清单。规则讲得通：目录给你看这层里面有什么，里面空的就退回上一层。
@@ -2049,11 +2059,11 @@ function App() {
         onTab=${(t) => { setTab(t); setDash(false); setMem(false); if (t === 'closed') loadClosed(); }} onOpenPR=${(pr) => { setDash(false); setMem(false); openPR(pr); }}
         onOpenElsewhere=${(pr, t) => { setTab(t); setDash(false); setMem(false); openPR(pr); }}
         onDash=${() => { setMem(false); setDash((d) => !d); }}
-        onMemory=${BACKEND === 'service' && gh.getToken() ? () => { setDash(false); setMem((m) => !m); } : null}
+        onMemory=${memEntry ? () => { setDash(false); setMem((m) => !m); } : null}
         onSettings=${() => { setPhase('setup'); setSetupMsg(''); }}
         onGripDown=${onGripDown} onGripReset=${onGripReset}
         onStale=${can('requestRefresh') ? (pr) => {
-          setDash(false);
+          setDash(false); setMem(false);
           if (R.current.cur?.pr.number !== pr.number) openPR(pr);
           setMoreOpen(false); setRefreshAsk(true);
         } : null} />
@@ -2104,7 +2114,8 @@ function App() {
               openPR(target);
             }}
             onClose=${() => setDash(false)} />`}
-        ${memShown && html`<${MemoryReview} onClose=${() => setMem(false)} />`}
+        ${memShown && html`<${MemoryReview} onClose=${() => setMem(false)}
+          onTokenDead=${() => { setMem(false); gh.clearToken(); setPhase('setup'); setSetupMsg(S.setup.tokenDead); }} />`}
         ${navOpen && cur && html`
           <${NavPage} chapters=${navChapters} outline=${outlineItems}
             onFolders=${backToList}
@@ -2113,7 +2124,7 @@ function App() {
         ${/* 总览开着时**藏**读折区而不是卸载它：#doc 是 ref 挂的岛屿，
              卸载会连同已渲染的正文与批注锚点一起丢，回来要整篇重取重渲。 */ ''}
         ${/* 版本对比页：与总览同一手法——藏读折区（保住 #doc 岛屿）而不卸载；对比页只读，不挂划选。 */ ''}
-        ${diff && cur && !dash && html`
+        ${diff && cur && !dash && !memShown && html`
           <${DiffView} key=${cur.pr.number} id=${cur.pr.number} a=${diff.a} b=${diff.b}
             listRevisions=${(id) => api.listRevisions(id)}
             loadText=${(no, path) => api.getFileText(path, `${cur.pr.number}@${no}`)}
