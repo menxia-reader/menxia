@@ -31,7 +31,7 @@ ${Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 段填充：读折台的滚
 
 页内锚点还有个老写法 [回到顶部](#)，点了要真的回顶。
 
-折间链接测试：见 [另一折](https://github.com/demo/repo/pull/998) 与 [本折某行](https://github.com/demo/repo/blob/main/docs/demo.md#L20)；外链 [GitHub](https://github.com/slopus/happy) 不该被拦。门下内链：[网页直达](https://menxia-reader.github.io/menxia/?pr=998) 与 [服务短链](https://menxia-service.menxia-service.workers.dev/r/rv_01DEMO000000000000000000X9)。
+折间链接测试：见 [另一折](https://github.com/demo/repo/pull/998) 与 [本折某行](https://github.com/demo/repo/blob/main/docs/demo.md#L20)；外链 [GitHub](https://github.com/slopus/happy) 不该被拦。门下内链：[网页直达](https://menxia-reader.github.io/menxia/?pr=998) 与 [服务短链](https://menxia.cc/r/rv_01DEMO000000000000000000X9)。
 
 跨篇锚点测试（PAIN #86）：[跳到别篇的落位节](guide.zh-CN.md#落位节) —— 切篇后要落到那一节，不是页首。
 

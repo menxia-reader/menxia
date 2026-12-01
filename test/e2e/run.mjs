@@ -20,7 +20,7 @@ const ONLY = (process.env.E2E_ONLY || '').split(',').filter(Boolean);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (!SVC || !TOKEN) { console.log('[e2e] FAIL env — 缺 MENXIA_E2E_URL / MENXIA_E2E_TOKEN（只能经 Hermes 的 menxia-web-e2e.sh 运行）'); process.exit(1); }
-if (!/^https:\/\/menxia-service-staging\.menxia-service\.workers\.dev$/.test(SVC)) {
+if (!/^https:\/\/staging\.menxia\.cc$/.test(SVC)) { // 须与 src/service-api.js 的 STAGING_SERVICE_URL 一致（menxia-service D-29）
   console.log('[e2e] FAIL env — MENXIA_E2E_URL 不是 staging，拒跑（E2E 会 reset 数据）'); process.exit(1);
 }
 

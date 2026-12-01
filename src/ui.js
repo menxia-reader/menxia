@@ -13,7 +13,7 @@ import { buildIndex, searchIndex, prNumberOf, homeTabOf } from './search.js';
 import { decorateVerifyMarkers, countVerifyMarkers } from './verify.js';
 import { decorateTables } from './tablescroll.js';
 import { parseZhupiLink, buildRef, parseDeepLink, buildDeepLink, parseHappySession, resolveRelativeDocLink, parseFolderLink, isExternalHttp, PUBLIC_APP_URL } from './link.js';
-import { SERVICE_URL, PROD_SERVICE_URL } from './service-api.js';
+import { SERVICE_URL, PROD_SERVICE_URL, LEGACY_SERVICE_URLS } from './service-api.js';
 import { siblingFor, visibleDocs, getLang, setLang, variantOf } from './lang.js';
 import { getReadStep, setReadStep, scaleOf, clampStep } from './readsize.js';
 import {
@@ -1138,7 +1138,7 @@ function App() {
     const href = a.getAttribute('href');
     if (!href.startsWith('#')) {
       const folder = parseFolderLink(href, {
-        serviceOrigins: [PROD_SERVICE_URL, SERVICE_URL],
+        serviceOrigins: [PROD_SERVICE_URL, ...LEGACY_SERVICE_URLS, SERVICE_URL],
         appUrls: [location.origin + location.pathname, PUBLIC_APP_URL],
       });
       const known = folder && (!folder.repo || folder.repo === gh.getRepoSlug())
