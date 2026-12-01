@@ -182,7 +182,7 @@ test('summarize：observed / 无 quote 的 inferred 也给证据（种类 + 出�
   const inf = mr.summarize(item({ untrusted: { evidence: { kind: 'inferred' } } }));
   assert.equal(inf.evidenceKind, '推断');
   assert.equal(inf.hasEvidence, true);
-  assert.equal(mr.summarize(item({ untrusted: { evidence: { kind: 'user_quote', quote: 'q', ref: 'r‮' } } })).evidenceRef, 'r');
+  assert.equal(mr.summarize(item({ untrusted: { evidence: { kind: 'user_quote', quote: 'q', ref: 'r\u202E' } } })).evidenceRef, 'r');
   assert.equal(mr.summarize(item({ untrusted: {} })).hasEvidence, false);
   const comp = readFileSync(join(ROOT, 'src/components/memory-review.js'), 'utf8');
   assert.match(comp, /\$\{s\.hasEvidence && html`/, '证据行按 hasEvidence 渲染，不再只看 quote');
@@ -191,7 +191,7 @@ test('summarize：observed / 无 quote 的 inferred 也给证据（种类 + 出�
 
 // 复审 agy R2-F1-3：源码里不留裸双向控制符（Trojan Source），需要时写 \uXXXX 转义
 test('src/ 下的源码不含裸 Unicode 双向控制符', () => {
-  const re = /[‪-‮⁦-⁩‎‏]/;
+  const re = /[\u202A-\u202E\u2066-\u2069\u200E\u200F]/;
   const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((f) => {
     const p = join(d, f.name);
     if (f.isDirectory()) return walk(p);
@@ -200,7 +200,7 @@ test('src/ 下的源码不含裸 Unicode 双向控制符', () => {
   const bad = walk(join(ROOT, 'src')).filter((p) => re.test(readFileSync(p, 'utf8')));
   assert.deepEqual(bad, []);
   // 转义后仍然剥得掉
-  assert.equal(mr.summarize(item({ untrusted: { title: 'a‪b‫c‬d‭e‮f⁦g⁧h⁨i⁩j‎k‏l' } })).title, 'abcdefghijkl');
+  assert.equal(mr.summarize(item({ untrusted: { title: 'a\u202Ab\u202Bc\u202Cd\u202De\u202Ef\u2066g\u2067h\u2068i\u2069j\u200Ek\u200Fl' } })).title, 'abcdefghijkl');
 });
 
 // 复审 Fable R2-F1-4：标题用服务端 total；has_more 时提示只显示了前若干条
