@@ -2066,6 +2066,7 @@ function App() {
           style=${style} onStyle=${() => { const s = nextStyle(style); setStyleState(s); setStyle(s); applyStyle(s); }}
           backend=${BACKEND} onBackend=${switchBackend}
           loggedIn=${BACKEND === 'service' && Boolean(gh.getToken())} onLogin=${svcLogin} onLogout=${svcLogout}
+          accountUrl=${`${SERVICE_URL}/settings/account`}
           updating=${updating}
           onUpdate=${() => { setUpdating(true); say(S.stale.updating); hardUpdate([...BUILD_FILES, ...VENDOR_FILES]); }}
           onReadStep=${(i) => { const c = clampStep(i); setReadStepState(c); setReadStep(c); }}
