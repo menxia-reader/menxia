@@ -62,7 +62,7 @@ export function Topbar({
   cur, archived, onHead, busy, draftCount, verifyN = 0, happyUrl, stale, notice, carrying,
   readStep = 1, onReadStep, widthPreset = 'fill', onWidthPreset, moreOpen = false, onMore, onUpdate, updating = false,
   theme = 'auto', onTheme, style = 'b', onStyle,
-  backend = 'github', onBackend, loggedIn = false, onLogin, onLogout,
+  backend = 'github', onBackend, loggedIn = false, onLogin, onLogout, accountUrl,
   onRefresh, onCopyRef, onCarry, onZongpi, onSubmit, onQinci, onReject, onShelve,
   nextUp, onNextUp, onNoticeClose,
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：onRefreshReq 为 null＝不露按钮（GitHub 源 / withdrawn / 非拍板人）
@@ -146,6 +146,8 @@ export function Topbar({
                   onClick=${onBackend}>${S.backend.label(backend)}</button>`}
                 ${backend === 'service' && loggedIn && onLogout && html`<button class="btn-ghost more-item svc-logout"
                   title=${S.backend.logoutTitle} onClick=${onLogout}>${S.backend.logout}</button>`}
+                ${backend === 'service' && accountUrl && html`<a class="btn-ghost more-item svc-account" href=${accountUrl}
+                  target="_blank" rel="noopener noreferrer" title=${S.backend.accountTitle}>${S.backend.account}</a>`}
                 ${(backend !== 'service' || !loggedIn) && onLogin && html`<button class="btn-ghost more-item svc-login"
                   title=${S.backend.loginTitle} onClick=${onLogin}>${S.backend.login}</button>`}
                 ${onUpdate && html`<button class="btn-ghost more-item more-only update-app"

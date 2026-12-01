@@ -340,6 +340,9 @@ export async function runSvcSmoke(docEl) {
   chk('svc-doc-rendered', docEl.querySelectorAll('[data-line]').length > 10, `blocks=${docEl.querySelectorAll('[data-line]').length}`);
   chk('svc-open-marks-read', state.readState.state === 'read', `state=${state.readState.state}`);
   chk('svc-no-ci-badge', !document.querySelector('.check-badge, .check-fail, .check-pass'));
+  // F3（服务端 D-30）：门下模式的「⋯」菜单里有「账户（导出 / 删号）」，新标签页打开服务端账户页
+  const acct = document.querySelector('a.svc-account');
+  chk('svc-account-link', acct?.getAttribute('href') === `${SERVICE_URL}/settings/account` && acct?.target === '_blank' && /noopener/.test(acct?.rel || ''), `href=${acct?.getAttribute('href')}`);
 
   // ②a 可能过时（docs/DIFF-STALE-TOAST.md）：当前版本放了 30 天 → 清单行与题签旁灰色「4 周未更新」；点标签 = 打开「更新」小框
   const cardTag = await waitFor(() => document.querySelector('#pr-list .pr-item .stale-tag'));
