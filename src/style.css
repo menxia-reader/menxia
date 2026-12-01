@@ -110,7 +110,7 @@ body {
   background: var(--paper);
 }
 /* 链接统一朱砂深色（审计 #3：折子说明与批注里曾是浏览器默认蓝）。行内链接按行高排版，不计入触控目标。 */
-#app a, .setup-card a { color: var(--cinnabar-deep); text-underline-offset: .2em; text-decoration-thickness: .06em; }
+#app a:not(.btn-ghost), .setup-card a { color: var(--cinnabar-deep); text-underline-offset: .2em; text-decoration-thickness: .06em; }
 
 [hidden] { display: none !important; }
 
@@ -157,6 +157,7 @@ button { font-family: inherit; cursor: pointer; border: none; background: none; 
   padding: 6px 0; border-radius: 0; border: 0; background: none;
   font-family: var(--songti); font-size: var(--t-s); letter-spacing: .14em; color: var(--ink);
 }
+a.btn-ghost { text-decoration: none; }   /* 菜单里的链接（「账户」）长得和按钮一样；#app a 的朱红正文链接样式不套用到 .btn-ghost */
 .btn-ghost:hover { color: var(--cinnabar-deep); }
 .btn-ghost:disabled { color: var(--ink-soft); cursor: default; }
 
