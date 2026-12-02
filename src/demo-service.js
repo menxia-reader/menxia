@@ -556,6 +556,13 @@ export async function runSvcSmoke(docEl) {
 
   // ⑥ 画可 = approve 带 revision_no=3（所批即所合）；这折带题，画可先走判框答题
   const qinci = await waitFor(() => document.querySelector('.btn-qinci:not([disabled])'));
+  // 书架 opt-in（docs/SHELF.md）：画可旁「同时加入书架」默认关；勾上 → 画可成功后 read-state = shelved。
+  // 先清掉 ②c「留」写下的 shelved，验的是这一步真写了。
+  state.readState.state = 'read';
+  const alsoBox = document.querySelector('.also-shelf input[type="checkbox"]');
+  chk('svc-also-shelf-default-off', Boolean(alsoBox) && alsoBox.checked === false);
+  alsoBox?.click();
+  await sleep(60);
   qinci?.click();
   const approveCard = await waitFor(() => document.querySelector('.zongpi-card.verdict-approve'));
   chk('svc-approve-opens-questions', Boolean(approveCard) && Boolean(approveCard?.querySelector('.decision-q[data-qid="q1"]')));
@@ -568,6 +575,13 @@ export async function runSvcSmoke(docEl) {
   chk('svc-approve-revision-no', ap?.revision_no === 3, `rev=${ap?.revision_no}`);
   chk('svc-status-approved', state.review.status === 'approved', state.review.status);
   chk('svc-archived-readonly', Boolean(await waitFor(() => !document.querySelector('.btn-qinci'))));
+  chk('svc-also-shelf-put', Boolean(await waitFor(() => state.readState.state === 'shelved')), `state=${state.readState.state}`);
+  // 已画可折 ⋯「移出书架」→ read-state 回 done，文案换成「加入书架」
+  const tgl = await waitFor(() => document.querySelector('.shelf-toggle-btn'));
+  chk('svc-shelf-toggle-shown', tgl?.textContent.trim() === '移出书架', tgl?.textContent);
+  tgl?.click();
+  chk('svc-shelf-remove-put', Boolean(await waitFor(() => state.readState.state === 'done'))
+    && Boolean(await waitFor(() => document.querySelector('.shelf-toggle-btn')?.textContent.trim() === '加入书架')), `state=${state.readState.state}`);
 
   // ⑥a 「更新」（D-19）：已画可的折放久了 → ⋯「更新」→ 小框填一句 → 排队中 → 执行器推进 → 已更新到第 N 版（折回到待读）
   const rbtn = await waitFor(() => document.querySelector('.refresh-req-btn'));

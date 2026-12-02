@@ -40,6 +40,7 @@ import { NavPage } from './components/nav-page.js';
 import { DiffView } from './components/diff-view.js';
 import { parseDiffParam, diffParam } from './diff.js';
 import { staleWeeks } from './stale.js';
+import { approveWithShelf, withReadState } from './track.js';
 import { extractOutline, hasOutline, chapterList, shouldUseChapterList, chapterName } from './toc.js';
 import {
   ART_MIN, TOC_MIN, ART_MIN_WINDOW, TOC_MIN_WINDOW, ART_KEY, TOC_KEY,
@@ -235,6 +236,7 @@ function App() {
   // 万一从窄屏拉宽（iPad 转屏），正文照常回来，不会卡在一个桌面上没入口的页面里。
   const [navOpen, setNavOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);       // P0：手机顶栏「⋯」展开态（桌面无此钮，恒 false）
+  const [alsoShelf, setAlsoShelf] = useState(false);     // 画可时「同时加入书架」（docs/SHELF.md），默认关、换折复位
   const [updating, setUpdating] = useState(false);       // 「更新到最新版」进行中（页面随即重载）
   const [pendingJump, setPendingJump] = useState(null);   // 目录页点的那一节，等正文回来再跳
   const [donePrs, setDonePrs] = useState([]);
@@ -273,7 +275,9 @@ function App() {
   const archived = Boolean(cur?.pr?.merged_at || cur?.pr?.closed_at);
   const canAnnotate = onHead && !archived && !readThrough; // 旧版 / 归档 / 通读一律只读（通读拼全书，行号跨章会撞）
   const happyUrl = parseHappySession(cur?.pr?.body);   // 呈折的那次奏对（agent 埋在 PR body 里）
-  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash };
+  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf };
+  // 「同时加入书架」只对当前这折生效：换折复位为关，免得上一折的勾悄悄带到下一折
+  useEffect(() => { setAlsoShelf(false); }, [cur?.pr.number]);
   // P0 导航栈：清单 → 折 这一步进历史（手机档），popstate 回清单原位。见下方「地址栏」那段。
   const histRef = useRef({ prev: null, popping: false, listY: 0 });
   const openRef = useRef(null);
@@ -1498,7 +1502,8 @@ function App() {
     const warn = pending ? S.merge.pendingDraftsWarn(pending) : '';
     // 门下折带「待你拍板」：先答题再画可——打开判框的画可态，答完由 sendZongpi → doApprove
     if ((pr.svc?.questions || []).length) { setVerdictMode('approve'); setZongpi(true); return; }
-    if (!confirm(S.merge.confirm(pr.number, pr.title, warn))) return;
+    const shelfNote = R.current.alsoShelf && can('markShelved') ? S.decision.alsoShelfConfirm : '';
+    if (!confirm(S.merge.confirm(pr.number, pr.title, warn) + shelfNote)) return;
     await doApprove(pr);
   }
 
@@ -1510,7 +1515,13 @@ function App() {
         pr.draft = false; // 本地同步：merge 失败重试不再重打 markReady
       }
       // 带 sha：agent 中途推新版则 409，所批即所合。第三参只有门下 driver 读（answers/note）；GitHub 忽略
-      await api.mergePR(pr.number, pr.head.sha, { answers, note });
+      // 勾了「同时加入书架」：画可成功后再标 shelved；画可失败直接进 catch，不标（docs/SHELF.md）
+      const shelf = await approveWithShelf(pr, {
+        merge: () => api.mergePR(pr.number, pr.head.sha, { answers, note }),
+        markShelved: can('markShelved') ? (n) => api.markShelved(n) : null,
+        alsoShelf: R.current.alsoShelf,
+      });
+      setAlsoShelf(false);
       // 画可是「结束一件事」，不是「开始下一件事」：人不动、折不换，就地转只读。
       // 滚动位置和选中的文字都留着，他要复制什么复制完再自己踩「下一折」。
       // 本地补 merged_at 让 archived 当场为真（画可按钮、涂归入口随之关掉），不等清单回来；
@@ -1518,14 +1529,15 @@ function App() {
       // 另一半作用：cur 不为 null，loadPRs 里 `!R.current.cur` 那句守卫才真正生效——
       // 原先 setCur(null) 把它架空了，于是每次画可都自动顶开待审队首，人被拽走，正文也没了。
       setCur((c) => (c && c.pr.number === pr.number
-        ? { ...c, pr: { ...c.pr, merged_at: new Date().toISOString() } }
+        ? { ...c, pr: (() => { const p = { ...c.pr, merged_at: new Date().toISOString() }; return shelf.shelved ? withReadState(p, 'shelved') : p; })() }
         : c));
       const rest = await loadPRs();
       // 刚合的那折偶尔还挂在 open 清单里（GitHub 的清单有延迟），按折号剔掉
       const next = rest?.find((p) => p.number !== pr.number) || null;
       setNextUp(next);
       // loadPRs 开头会 setNotice('')，提示得压在它之后
-      say(S.merge.done(pr.number) + (next ? '' : ` ${S.merge.queueEmpty}`));
+      say(S.merge.done(pr.number) + (next ? '' : ` ${S.merge.queueEmpty}`)
+        + (shelf.shelved ? ` ${S.decision.alsoShelfDone}` : shelf.shelfError ? ` ${S.decision.alsoShelfFailed(shelf.shelfError.message)}` : ''));
     } catch (err) {
       say(S.merge.failed(err.message, pr.draft, pr.number));
     } finally {
@@ -1612,6 +1624,24 @@ function App() {
       say(S.decision.shelveDone(c.pr.number));
     } catch (err) {
       say(S.decision.shelveFailed(err.message));
+    }
+  }
+
+  // ── 已画可折加入 / 移出书架（门下，docs/SHELF.md）：移出＝阅读状态改回 done（读完），仍在已画可栏。
+  async function toggleShelf(on) {
+    const c = R.current.cur;
+    if (!c || !R.current.archived || !can('markShelved')) return;
+    setMoreOpen(false);
+    const n = c.pr.number;
+    const state = on ? 'shelved' : 'done';
+    try {
+      await (on ? api.markShelved(n) : api.markDone(n));
+      // 本地同步：⋯ 文案与书架列表当场变，不等下次拉清单
+      setCur((x) => (x && x.pr.number === n ? { ...x, pr: withReadState(x.pr, state) } : x));
+      setDonePrs((list) => list.map((p) => (p.number === n ? withReadState(p, state) : p)));
+      say(on ? S.decision.shelfAdded(n) : S.decision.shelfRemoved(n));
+    } catch (err) {
+      say(S.decision.shelfToggleFailed(err.message));
     }
   }
 
@@ -2089,6 +2119,8 @@ function App() {
           onCopyRef=${copyRef} onCarry=${carryOut} onZongpi=${() => { setVerdictMode(null); setZongpi((z) => !z); }}
           onReject=${can('rejectPR') ? rejectFolder : null} onShelve=${can('markShelved') ? shelveFolder : null}
           onSubmit=${submitAll} onQinci=${qinci}
+          alsoShelf=${alsoShelf} onAlsoShelf=${can('markShelved') ? setAlsoShelf : null}
+          onShelfToggle=${can('markShelved') && can('markDone') ? toggleShelf : null}
           onRefreshReq=${can('requestRefresh') && cur && cur.pr.svc?.status !== 'withdrawn'
             && !(cur.pr.svc?.is_decider === false && cur.pr.svc?.is_owner === false)
             ? () => { setMoreOpen(false); setRefreshAsk(true); } : null}

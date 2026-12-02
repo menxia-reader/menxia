@@ -160,6 +160,19 @@ export const S = deepFreeze({
     shelveConfirm: (n, title) => `把 #${n}「${title}」留着以后读？`,
     shelveDone: (n) => `已留：#${n} 标为 shelved。`,
     shelveFailed: (msg) => `留失败：${msg}`,
+    // 书架 opt-in（2026-12-02，docs/SHELF.md）：已画可的折默认不上架，显式加入才在读毕书架
+    alsoShelf: '同时加入书架',
+    alsoShelfTitle: '勾上后，画可成功时把这折放进读毕书架（默认只在「已画可」栏）',
+    alsoShelfConfirm: '\n\n画可后同时加入读毕书架。',
+    alsoShelfDone: '已加入读毕书架。',
+    alsoShelfFailed: (msg) => `加入书架失败：${msg}（可在已画可折的 ⋯ 里再点「加入书架」）`,
+    shelfAdd: '加入书架',
+    shelfAddTitle: '把这折放进读毕书架（阅读状态标 shelved）',
+    shelfRemove: '移出书架',
+    shelfRemoveTitle: '从读毕书架拿下来（仍在「已画可」栏）',
+    shelfAdded: (n) => `#${n} 已加入读毕书架。`,
+    shelfRemoved: (n) => `#${n} 已移出读毕书架。`,
+    shelfToggleFailed: (msg) => `书架操作失败：${msg}`,
   },
 
   // 顶栏

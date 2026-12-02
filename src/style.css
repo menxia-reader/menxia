@@ -824,6 +824,12 @@ article a img { cursor: pointer; }   /* 包在链接里的图走链接，别谎�
 }
 .btn-qinci:hover { opacity: .88; }
 .btn-qinci:disabled { opacity: .45; }
+/* 书架 opt-in（docs/SHELF.md）：画可方印旁的「同时加入书架」，小号灰字，不抢方印的视线 */
+.also-shelf {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; color: var(--ink-soft); cursor: pointer; white-space: nowrap;
+}
+.also-shelf input { margin: 0; }
 
 /* 手机底栏（M0 · review #121 §5「判入口底部常驻」）：只在窄屏出，桌面永不显示。
    顶栏那排动作在单轴滚动下会随正文滚出屏幕，读长折时要发判/画可得先滚回顶——

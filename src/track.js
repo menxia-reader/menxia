@@ -96,8 +96,40 @@ export function splitShelf(prs) {
  * 一眼能认出来。
  *
  * 零新增请求：merged 清单（`listMergedPRs`）本来就带 labels。
+ *
+ * 2026-12-02 门下模式再收窄为 opt-in（见下方 isOnShelf）；GitHub 模式仍是本段规则。
  */
-export const isReadDone = (pr) => Boolean(pr?.merged_at) && kindOf(pr) === READING;
+/**
+ * 书架改 opt-in（2026-12-02，docs/SHELF.md）：门下服务模式（折带 `svc`）下，已画可的折**不再自动上架**，
+ * 只有阅读状态显式为 `shelved` 的才进读毕组——他原话「画可了为什么要在书架里，在已画可不就行」。
+ * 上架入口：画可时勾「同时加入书架」，或事后在已画可折的 ⋯ 菜单「加入书架」。
+ * GitHub 数据源没有 read-state，仍按上面那条旧标签规则推（已画可的 `kind:读物`）。
+ */
+export const isOnShelf = (pr) => pr?.svc?.read_state?.state === 'shelved';
+
+export const isReadDone = (pr) => Boolean(pr?.merged_at)
+  && (pr?.svc ? isOnShelf(pr) : kindOf(pr) === READING);
+
+/**
+ * 画可 +（可选）上架的编排。画可失败直接抛、不标；画可成功后才标 shelved。
+ * 标书架失败不回滚画可（画可是主动作），把错误交回去让 UI 提示、事后在已画可栏补。
+ * `markShelved` 为空（GitHub 源没这个口）时勾了也不调。
+ */
+export async function approveWithShelf(pr, { merge, markShelved, alsoShelf }) {
+  await merge();
+  if (!alsoShelf || !markShelved) return { shelved: false };
+  try {
+    await markShelved(pr.number);
+    return { shelved: true };
+  } catch (shelfError) {
+    return { shelved: false, shelfError };
+  }
+}
+
+/** 本地同步阅读状态（加入 / 移出书架后不等清单回来）。不改原对象；没有 svc 的折原样返回。 */
+export const withReadState = (pr, state) => (pr?.svc
+  ? { ...pr, svc: { ...pr.svc, read_state: { ...(pr.svc.read_state || {}), state } } }
+  : pr);
 
 export function shelfOf(prs, donePrs) {
   return {

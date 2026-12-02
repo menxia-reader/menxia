@@ -647,6 +647,113 @@ test('侧栏：搜索词同时过滤书架的两组', () => {
   assert.match(shelf, /读毕书架 3/, 'tab 计数不受搜索词影响');
 });
 
+// ── 书架改 opt-in（2026-12-02，docs/SHELF.md）──────────────────────────────
+// 门下服务模式：已画可的折默认只在「已画可」栏，阅读状态 = shelved 才上读毕书架。
+// GitHub 数据源没有 read-state，仍按旧标签规则（已画可的 kind:读物）推。
+const { isOnShelf, approveWithShelf, withReadState } = await import('../src/track.js');
+const svc = (pr, state) => ({ ...pr, svc: { status: pr.merged_at ? 'approved' : 'open', read_state: state ? { state } : null } });
+
+test('opt-in：门下已画可读物未 shelved 不上架；shelved 才进读毕组（不论 kind）', () => {
+  const done = [svc(merged(3, 'kind:读物'), 'done'), svc(merged(4, 'kind:拍板'), 'shelved'), svc(merged(5, 'kind:读物'), null)];
+  assert.equal(isReadDone(done[0]), false, '已画可读物、read_state=done → 不在书架');
+  assert.equal(isReadDone(done[1]), true, 'shelved 的已画可折上架，哪怕不是读物（他显式留的）');
+  assert.equal(isReadDone(done[2]), false, '没有阅读状态 → 不上架');
+  assert.deepEqual(shelfOf([], done).done.map((p) => p.number), [4]);
+  assert.equal(isOnShelf(done[1]), true);
+  assert.equal(isOnShelf(done[0]), false);
+});
+
+test('opt-in：GitHub 模式（无 svc）书架行为不变——已画可读物照旧自动上架', () => {
+  assert.equal(isReadDone(merged(3, 'kind:读物')), true);
+  assert.equal(isReadDone(merged(4, 'kind:拍板')), false);
+  const { unread, done } = shelfOf([labeled(1, 'kind:读物', 'wait:闲')], [merged(3, 'kind:读物'), merged(4, 'kind:拍板')]);
+  assert.deepEqual(unread.map((p) => p.number), [1]);
+  assert.deepEqual(done.map((p) => p.number), [3]);
+});
+
+test('opt-in：侧栏书架只列 shelved 的已画可折；已画可栏照旧全列；计数同步', () => {
+  const props = {
+    q: '', hits: null, searching: '', cur: null, demo: false,
+    prs: [],
+    donePrs: [svc(merged(3, 'kind:读物'), 'done'), svc(merged(6, 'kind:读物'), 'shelved')],
+    timeAgo: () => '',
+    onQuery() {}, onSearch() {}, onClearSearch() {}, onJumpToHit() {},
+    onTab() {}, onOpenPR() {}, onSettings() {},
+  };
+  const shelf = JSON.stringify(Sidebar({ ...props, tab: 'shelf' }));
+  assert.doesNotMatch(shelf, /"t3"/, '已画可但未 shelved → 不在书架');
+  assert.match(shelf, /"t6"/);
+  assert.match(shelf, /读毕书架 1/);
+  const doneTab = JSON.stringify(Sidebar({ ...props, tab: 'done' }));
+  assert.match(doneTab, /"t3"/); assert.match(doneTab, /"t6"/);
+});
+
+test('画可勾「同时加入书架」→ 画可成功后调 markShelved；不勾不调；画可失败不标', async () => {
+  const pr = { number: 7 };
+  const calls = [];
+  const merge = async () => { calls.push('merge'); };
+  const markShelved = async (n) => { calls.push(['shelved', n]); };
+  assert.deepEqual(await approveWithShelf(pr, { merge, markShelved, alsoShelf: true }), { shelved: true });
+  assert.deepEqual(calls, ['merge', ['shelved', 7]], '先画可、后标 shelved');
+
+  calls.length = 0;
+  assert.deepEqual(await approveWithShelf(pr, { merge, markShelved, alsoShelf: false }), { shelved: false });
+  assert.deepEqual(calls, ['merge'], '不勾不调用');
+
+  calls.length = 0;
+  const boom = async () => { calls.push('merge'); throw new Error('409'); };
+  await assert.rejects(approveWithShelf(pr, { merge: boom, markShelved, alsoShelf: true }), /409/);
+  assert.deepEqual(calls, ['merge'], '画可失败不标');
+
+  // 标书架失败不回滚画可：返回错误让 UI 提示，事后可在已画可栏补
+  const r = await approveWithShelf(pr, { merge, markShelved: async () => { throw new Error('net'); }, alsoShelf: true });
+  assert.equal(r.shelved, false); assert.match(r.shelfError.message, /net/);
+  // 没有 markShelved 能力（GitHub 源）：勾了也不调
+  assert.deepEqual(await approveWithShelf(pr, { merge, markShelved: null, alsoShelf: true }), { shelved: false });
+});
+
+test('withReadState：本地改阅读状态，不动原对象；没有 svc 的折原样返回', () => {
+  const a = svc(merged(3, 'kind:读物'), 'done');
+  const b = withReadState(a, 'shelved');
+  assert.equal(b.svc.read_state.state, 'shelved');
+  assert.equal(a.svc.read_state.state, 'done');
+  const g = merged(4, 'kind:读物');
+  assert.equal(withReadState(g, 'shelved'), g);
+});
+
+test('顶栏：门下画可旁有「同时加入书架」复选（默认关）；GitHub 源 / 已画可不显示', () => {
+  const cls = (c) => (v) => typeof v?.props?.class === 'string' && v.props.class.split(' ').includes(c);
+  const base = { cur: { pr: { number: 1, title: 'x' } }, onHead: true, busy: false, draftCount: 0, onMore: () => {},
+    onRefresh: () => {}, onCopyRef: () => {}, onZongpi: () => {}, onSubmit: () => {}, onQinci: () => {} };
+  assert.equal(find(Topbar({ ...base, archived: false }), cls('also-shelf')), null, '没给 onAlsoShelf（GitHub）不显示');
+  const seen = [];
+  const t = Topbar({ ...base, archived: false, alsoShelf: false, onAlsoShelf: (v) => seen.push(v) });
+  const box = find(find(t, cls('also-shelf')), (v) => v.type === 'input');
+  assert.ok(box); assert.equal(box.props.checked, false, '默认关');
+  box.props.onChange({ target: { checked: true } });
+  assert.deepEqual(seen, [true]);
+  assert.equal(find(Topbar({ ...base, archived: true, alsoShelf: false, onAlsoShelf: () => {} }), cls('also-shelf')), null, '已画可折不显示');
+});
+
+test('顶栏：已画可折 ⋯ 菜单「加入书架 / 移出书架」，按阅读状态切换文案；未画可折不显示', () => {
+  const cls = (c) => (v) => typeof v?.props?.class === 'string' && v.props.class.split(' ').includes(c);
+  const textOf = (v) => (v == null || typeof v === 'boolean' ? '' : typeof v !== 'object' ? String(v)
+    : Array.isArray(v) ? v.map(textOf).join('') : textOf(v.props?.children));
+  const base = { onHead: true, busy: false, draftCount: 0, onMore: () => {},
+    onRefresh: () => {}, onCopyRef: () => {}, onZongpi: () => {}, onSubmit: () => {}, onQinci: () => {} };
+  const hits = [];
+  const off = Topbar({ ...base, archived: true, cur: { pr: svc(merged(3, 'kind:读物'), 'done') }, onShelfToggle: (on) => hits.push(on) });
+  const b1 = find(off, cls('shelf-toggle-btn'));
+  assert.equal(textOf(b1), '加入书架');
+  b1.props.onClick(); assert.deepEqual(hits, [true]);
+  const on = Topbar({ ...base, archived: true, cur: { pr: svc(merged(3, 'kind:读物'), 'shelved') }, onShelfToggle: (v) => hits.push(v) });
+  const b2 = find(on, cls('shelf-toggle-btn'));
+  assert.equal(textOf(b2), '移出书架');
+  b2.props.onClick(); assert.deepEqual(hits, [true, false]);
+  assert.equal(find(Topbar({ ...base, archived: false, cur: { pr: svc(labeled(2), null) }, onShelfToggle: () => {} }), cls('shelf-toggle-btn')), null);
+  assert.equal(find(Topbar({ ...base, archived: true, cur: { pr: merged(3, 'kind:读物') } }), cls('shelf-toggle-btn')), null, 'GitHub 源不给 onShelfToggle 就不显示');
+});
+
 // ── 「更新」（门下 D-19）：状态条 + 按钮 ──
 {
   const { RefreshBar, refreshBarState } = await import('../src/components/topbar.js');
