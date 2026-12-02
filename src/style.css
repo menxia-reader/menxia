@@ -1514,6 +1514,8 @@ button.rel-chip:hover { color: var(--ink); text-decoration-color: var(--ink-soft
 .rel-unlocked  { color: #2A5B87; }                /* 依赖已画可 */
 
 .list-tab.dash-btn { margin-left: auto; }
+/* 总览/记忆/账户是一组靠右：只有第一个吃 auto，后面的贴着它（否则剩余空间被三者均分，窄栏换行时间距散开） */
+.list-tab.dash-btn ~ .list-tab.dash-btn { margin-left: 0; }
 /* svc D-33：侧栏「账户」是 <a>（外链），长相同 .dash-btn，只去掉链接下划线 */
 .list-tab.account-btn { text-decoration: none; }
 

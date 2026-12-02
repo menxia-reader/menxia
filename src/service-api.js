@@ -397,9 +397,13 @@ export function filesOf(detail) {
 
 export const listPRFiles = (id) => getDetail(id, { fresh: true }).then(filesOf);
 
-/** 开折后把详情里的 summary/questions/状态补进 pr（清单项没有 summary）。 */
+/** 开折后把详情里的 summary/questions/状态补进 pr（清单项没有 summary）。
+ *  失败重试一次（绕过短缓存）：清单项没有 is_owner，补不到时折主只能看成员版失败条、没有重试按钮
+ *  （复审 b3 P3-13）。再失败就抛给调用方，照旧按清单项显示——宁少显示。 */
 export async function enrichPR(pr) {
-  const d = await getDetail(pr.number);
+  let d;
+  try { d = await getDetail(pr.number); }
+  catch { d = await getDetail(pr.number, { fresh: true }); }
   return { ...pr, ...toPR(d) };
 }
 
