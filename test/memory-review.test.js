@@ -141,6 +141,16 @@ test('memoryEntryVisible：只给 owner（/me is_admin===true）；拿不到 / �
   assert.equal(mr.memoryEntryVisible({ ...base, token: '' }), false);
 });
 
+test('memoryEntryVisible（D-33）：优先读 /me.capabilities.can_review_memory，字段缺失才退回 is_admin', () => {
+  const base = { demo: false, backend: 'service', token: 'A1' };
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: true, capabilities: { can_review_memory: false } } }), false, 'is_admin 但服务端说不能审 → 不显示');
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: false, capabilities: { can_review_memory: true } } }), true);
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: true } }), true, '旧服务端退回 is_admin');
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: true, capabilities: {} } }), true, 'capabilities 里缺这一项也退回');
+  assert.equal(mr.memoryEntryVisible({ ...base, me: { is_admin: true, capabilities: { can_review_memory: 'yes' } } }), false, '非布尔不算');
+  assert.equal(mr.memoryEntryVisible({ ...base, demo: true, me: { capabilities: { can_review_memory: true } } }), false);
+});
+
 test('staysPending：只有回执仍 queued 的留在待审列表', () => {
   assert.equal(mr.staysPending({ status: 'queued' }), true);
   for (const st of ['rejected', 'merged', 'claimed', 'expired', undefined]) assert.equal(mr.staysPending({ status: st }), false, String(st));

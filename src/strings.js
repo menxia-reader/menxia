@@ -106,6 +106,17 @@ export const S = deepFreeze({
     done: (n) => `已更新到第 ${n} 版`,
     doneReload: '刷新看新版',
     failed: (why) => `没更新成${why ? `：${why}` : ''}`,
+    // svc D-33：非折主只看分类（服务端不给原文）；未知 / 缺失 / other → categoryUnknown
+    failedMember: (c) => `没更新成（${c}）`,
+    category: {
+      api_refusal: '被模型安全策略拦下',
+      api_error: '模型服务出错',
+      error_max_turns: '回合用完',
+      error_during_execution: '执行中出错',
+      worker_error: '执行器异常结束',
+      superseded_by_owner: '已被折主的新请求取代',
+    },
+    categoryUnknown: '原因未公开',
     retry: '重试',
     dismiss: '知道了',
     sendFailed: (msg) => `更新没发出去：${msg}`,
@@ -221,6 +232,8 @@ export const S = deepFreeze({
 
   // 侧栏导航 / 三栏清单
   nav: {
+    account: '账户',
+    accountTitle: '导出我的数据或删除账号（在门下服务的账户页，新标签页打开，需用门下账号登录）',
     tabOpen: (n) => `待审 ${n}`,
     tabDone: (n) => `已画可 ${n}`,
     tabShelf: (n) => `读毕书架 ${n}`,

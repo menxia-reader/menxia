@@ -373,6 +373,18 @@ test('P2-2 logout：revoke 失败（网络 / 非 200）退回 /me/logout 带 bea
   assert.equal(svc.getToken(), '');
 });
 
+test('b3 P3-13 enrichPR：详情失败重试一次（补上 is_owner）；两次都失败才抛，调用方按清单项显示', async () => {
+  const det = { ...REVIEW, id: 'rv_enrich_retry', is_owner: true };
+  stubFetch((url, opts, n) => (n === 1 ? res(500, { error: { code: 'internal', message: 'x' } }) : res(200, det)));
+  const pr = await svc.enrichPR({ number: det.id, title: '清单项' });
+  assert.equal(calls.length, 2);
+  assert.equal(pr.svc.is_owner, true);
+  const det2 = { ...REVIEW, id: 'rv_enrich_fail' };
+  stubFetch(() => res(500, { error: { code: 'internal', message: 'x' } }));
+  await assert.rejects(() => svc.enrichPR({ number: det2.id }));
+  assert.equal(calls.length, 2, '只重试一次');
+});
+
 test('P2-1 判带用户正在读的版本：ref=rv@1 而服务端已到 v2 → revision_no=1（不取最新号）', async () => {
   stubFetch((url, opts, n) => {
     if (n === 1) return res(200, REVIEW);   // current_revision_no=2
