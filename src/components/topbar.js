@@ -12,13 +12,22 @@ import { READ_STEPS, percentOf } from '../readsize.js';
 // ── 「更新」小框与状态条（门下 D-19）。纯展示：状态取舍在 refreshBarState，组件测试直接测它。 ──
 export const refreshPending = (req) => req?.status === 'queued' || req?.status === 'running';
 
+/** error_category → 分类文案（svc D-33）；Object.hasOwn 防原型键（'__proto__' / 'toString'）。 */
+export function refreshCategoryText(c) {
+  return typeof c === 'string' && Object.hasOwn(S.refreshReq.category, c) ? S.refreshReq.category[c] : S.refreshReq.categoryUnknown;
+}
+
 /** req（RefreshRequest + live）→ 该显示什么；null＝不显示。
+ *  failed 按 owner（折详情 is_owner === true）分两种：折主看原文 + 重试；其他人只看分类、无重试，不读 req.error。
  *  done 只在「本次会话亲眼看着它完成」（live）或「正在读的版本比结果旧」时显示——否则每次开折都挂一条旧消息。 */
-export function refreshBarState(req, viewedNo = null) {
+export function refreshBarState(req, viewedNo = null, owner = false) {
   if (!req) return null;
   if (req.status === 'queued') return { kind: 'queued', text: S.refreshReq.queued };
   if (req.status === 'running') return { kind: 'running', text: S.refreshReq.running };
-  if (req.status === 'failed') return { kind: 'failed', text: S.refreshReq.failed(req.error || '') };
+  if (req.status === 'failed') {
+    if (owner === true) return { kind: 'failed', text: S.refreshReq.failed(req.error || refreshCategoryText(req.error_category)), retry: true };
+    return { kind: 'failed', text: S.refreshReq.failedMember(refreshCategoryText(req.error_category)), retry: false };
+  }
   if (req.status === 'done') {
     const n = req.result_revision_no;
     const behind = n != null && viewedNo != null && viewedNo < n;
@@ -28,15 +37,15 @@ export function refreshBarState(req, viewedNo = null) {
   return null;
 }
 
-export function RefreshBar({ req, viewedNo, onReload, onRetry, onDismiss, onSeeChanges }) {
-  const st = refreshBarState(req, viewedNo);
+export function RefreshBar({ req, viewedNo, onReload, onRetry, onDismiss, onSeeChanges, owner = false }) {
+  const st = refreshBarState(req, viewedNo, owner);
   if (!st) return null;
   return html`<div class=${`refresh-bar refresh-${st.kind}`} role="status">
     <span class="refresh-text">${st.text}</span>
     ${st.kind === 'done' && onSeeChanges && req.result_revision_no > 1 && html`<button class="refresh-act refresh-see-changes"
       onClick=${() => onSeeChanges(req.result_revision_no - 1, req.result_revision_no)}>${S.refreshReq.seeChanges}</button>`}
     ${st.kind === 'done' && st.reload && onReload && html`<button class="refresh-act refresh-reload" onClick=${onReload}>${S.refreshReq.doneReload}</button>`}
-    ${st.kind === 'failed' && onRetry && html`<button class="refresh-act refresh-retry" onClick=${onRetry}>${S.refreshReq.retry}</button>`}
+    ${st.kind === 'failed' && st.retry && onRetry && html`<button class="refresh-act refresh-retry" onClick=${onRetry}>${S.refreshReq.retry}</button>`}
     ${st.kind === 'done' && !st.reload && onDismiss && html`<button class="refresh-act refresh-dismiss" onClick=${onDismiss}>${S.refreshReq.dismiss}</button>`}
   </div>`;
 }
@@ -69,7 +78,7 @@ export function Topbar({
   nextUp, onNextUp, onNoticeClose,
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：onRefreshReq 为 null＝不露按钮（GitHub 源 / withdrawn / 非拍板人）
   onRefreshReq = null, refreshReq = null, refreshAsk = false, viewedNo = null,
-  onRefreshSubmit, onRefreshCancel, onRefreshReload, onRefreshRetry, onRefreshDismiss,
+  onRefreshSubmit, onRefreshCancel, onRefreshReload, onRefreshRetry, onRefreshDismiss, refreshOwner = false,
   // 版本对比 / 可能过时（docs/DIFF-STALE-TOAST.md）：onDiff 为 null＝不露「对比版本」（GitHub 源 / 只有一版）；
   // staleWeeks>0 且能发起「更新」时题签旁挂灰色「N 周未更新」，点了＝onRefreshReq
   onDiff = null, onDiffPair = null, staleWeeks = 0,
@@ -165,7 +174,7 @@ export function Topbar({
           </span>
         </div>
         ${cur && refreshAsk && html`<${RefreshAsk} onSubmit=${onRefreshSubmit} onCancel=${onRefreshCancel} />`}
-        ${cur && html`<${RefreshBar} req=${refreshReq} viewedNo=${viewedNo}
+        ${cur && html`<${RefreshBar} req=${refreshReq} viewedNo=${viewedNo} owner=${refreshOwner === true}
           onReload=${onRefreshReload} onRetry=${onRefreshRetry} onDismiss=${onRefreshDismiss} onSeeChanges=${onDiffPair} />`}
         ${stale && html`
           <p class="notice stale-banner">

@@ -53,11 +53,14 @@ export function folded(text, expanded) {
 }
 
 /**
- * 「记忆提案」入口显不显示：只给门下 owner（/me 的 is_admin === true；拿不到 = 不显示）。
+ * 「记忆提案」入口显不显示：只给门下 owner。优先读 /me.capabilities.can_review_memory（svc D-33，与审提案接口同口径）；
+ * 旧服务端没有这一项时退回 is_admin === true；拿不到 /me = 不显示。
  * demo 模式一律不显示：组件直连 service-api，demo 下点进去会打到正式服务。
  */
 export function memoryEntryVisible({ demo, backend, token, me }) {
-  return !demo && backend === 'service' && Boolean(token) && me?.is_admin === true;
+  if (demo || backend !== 'service' || !token || !me) return false;
+  const cap = me.capabilities && typeof me.capabilities === 'object' && Object.hasOwn(me.capabilities, 'can_review_memory') ? me.capabilities.can_review_memory : undefined;
+  return cap === undefined ? me.is_admin === true : cap === true;
 }
 
 /**

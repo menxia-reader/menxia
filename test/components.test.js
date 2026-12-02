@@ -43,6 +43,21 @@ function find(vnode, pred) {
 }
 const byClass = (cls) => (v) => typeof v.props?.class === 'string' && v.props.class.split(' ').includes(cls);
 
+test('侧栏「账户」外链（D-33）：给了 accountUrl 才有；新标签页、noopener', () => {
+  const base = { q: '', hits: null, searching: '', prs: [], donePrs: [], tab: 'open', cur: null, demo: false, timeAgo: () => '刚刚',
+    onQuery: () => {}, onSearch: () => {}, onClearSearch: () => {}, onJumpToHit: () => {}, onTab: () => {}, onOpenPR: () => {}, onSettings: () => {} };
+  const url = 'https://menxia.cc/settings/account';
+  const a = find(Sidebar({ ...base, accountUrl: url }), byClass('account-btn'));
+  assert.ok(a, '应有账户链接');
+  assert.equal(a.type, 'a');
+  assert.equal(a.props.href, url);
+  assert.equal(a.props.target, '_blank');
+  assert.match(a.props.rel, /noopener/);
+  assert.match(a.props.rel, /noreferrer/);
+  assert.equal(find(Sidebar({ ...base, accountUrl: null }), byClass('account-btn')), null);
+  assert.equal(find(Sidebar(base), byClass('account-btn')), null);
+});
+
 test('搜索框：Enter 触发搜索、Escape 清空——两个分支都不能悬空引用', () => {
   const calls = [];
   const tree = Sidebar({
@@ -769,9 +784,49 @@ test('顶栏：已画可折 ⋯ 菜单「加入书架 / 移出书架」，按阅
     assert.equal(RefreshBar({ req: null }), null);
     assert.match(textOf(RefreshBar({ req: { status: 'queued' } })), /排队中/);
     assert.match(textOf(RefreshBar({ req: { status: 'running' } })), /更新中/);
-    const failed = RefreshBar({ req: { status: 'failed', error: '源站打不开' }, onRetry: () => {} });
+    const failed = RefreshBar({ req: { status: 'failed', error: '源站打不开' }, onRetry: () => {}, owner: true });
     assert.match(textOf(failed), /没更新成：源站打不开/);
-    assert.ok(find(failed, cls('refresh-retry')), '失败要能重试');
+    assert.ok(find(failed, cls('refresh-retry')), '折主失败要能重试');
+  });
+  // svc D-33：失败条按 is_owner 分两种；非折主只看分类、无重试、绝不露原文
+  test('失败条（D-33）：折主看原文 + 重试；没有原文用分类文案仍可重试', () => {
+    const own = refreshBarState({ status: 'failed', error: '[api_refusal] API Error: x', error_category: 'api_refusal' }, null, true);
+    assert.equal(own.text, '没更新成：[api_refusal] API Error: x');
+    assert.equal(own.retry, true);
+    const noRaw = refreshBarState({ status: 'failed', error_category: 'worker_error' }, null, true);
+    assert.equal(noRaw.text, '没更新成：执行器异常结束');
+    assert.equal(noRaw.retry, true);
+  });
+  test('失败条（D-33）：非折主 → 没更新成（分类文案），无重试；即使状态里混进 error 也不显示', () => {
+    const m = refreshBarState({ status: 'failed', error_category: 'api_refusal' }, null, false);
+    assert.equal(m.text, '没更新成（被模型安全策略拦下）');
+    assert.equal(m.retry, false);
+    const leak = refreshBarState({ status: 'failed', error: 'SECRET-原文', error_category: 'api_error' }, null, false);
+    assert.equal(leak.text, '没更新成（模型服务出错）');
+    assert.ok(!leak.text.includes('SECRET-原文'));
+    assert.equal(refreshBarState({ status: 'failed', error: 'SECRET-原文' }).text.includes('SECRET'), false, 'owner 缺省 = 非折主');
+    for (const c of ['nope', undefined, '__proto__', 'constructor', 'toString']) {
+      assert.equal(refreshBarState({ status: 'failed', error_category: c }, null, false).text, '没更新成（原因未公开）', String(c));
+    }
+    const all = { api_refusal: '被模型安全策略拦下', api_error: '模型服务出错', error_max_turns: '回合用完', error_during_execution: '执行中出错', worker_error: '执行器异常结束', superseded_by_owner: '已被折主的新请求取代', other: '原因未公开' };
+    for (const [k, v] of Object.entries(all)) assert.equal(refreshBarState({ status: 'failed', error_category: k }, null, false).text, `没更新成（${v}）`, k);
+  });
+  test('失败条（D-33）：渲染——非折主即使传了 onRetry 也没有重试按钮；折主有，点了调用 onRetry', () => {
+    const req = { status: 'failed', error: 'SECRET-原文', error_category: 'worker_error' };
+    const member = RefreshBar({ req, onRetry: () => {}, owner: false });
+    assert.equal(find(member, cls('refresh-retry')), null);
+    assert.ok(!textOf(member).includes('SECRET-原文'));
+    let n = 0;
+    const own = RefreshBar({ req, onRetry: () => { n++; }, owner: true });
+    const btn = find(own, cls('refresh-retry'));
+    assert.ok(btn);
+    btn.props.onClick();
+    assert.equal(n, 1);
+    // Topbar 把 refreshOwner 原样传给 RefreshBar（子组件不展开，查 vnode 的 owner 属性）；缺省 = 非折主
+    const barOf = (props) => find(Topbar({ cur: { pr: { number: 1, title: 'x' } }, refreshReq: req, onRefreshRetry: () => {}, ...props }), (v) => v?.type === RefreshBar);
+    assert.equal(barOf({ refreshOwner: false }).props.owner, false);
+    assert.equal(barOf({}).props.owner, false);
+    assert.equal(barOf({ refreshOwner: true }).props.owner, true);
   });
   test('更新状态条 done：读旧版 → 「已更新到第 N 版」+ 刷新看新版；已在新版且本次亲见 → 知道了；旧消息不常驻', () => {
     const behind = RefreshBar({ req: { status: 'done', result_revision_no: 4, live: false }, viewedNo: 3, onReload: () => {}, onDismiss: () => {} });

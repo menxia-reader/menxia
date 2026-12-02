@@ -252,7 +252,7 @@ function App() {
   const [resumeBar, setResumeBar] = useState(null);   // 续读提示：{docPath, anchor} | null。点了才跳，绝不自动
   const readStateId = useRef(null);                   // 本折续读 comment 的 id（记住 → 下次直接 PATCH）
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：本折最新一条 refresh 请求 + live（本次会话亲眼看着变的）
-  const [refreshReq, setRefreshReq] = useState(null);  // { rid, request_id, status, result_revision_no, error, note, live } | null
+  const [refreshReq, setRefreshReq] = useState(null);  // { rid, request_id, status, result_revision_no, error（仅折主有）, error_category, note, live } | null
   const [refreshAsk, setRefreshAsk] = useState(false); // 「要更新什么」小框开着没
   // 锚点 400（docs/ANCHOR-FAIL-UX.md）：{ prNumber, draftId, n, quote } | null——标出那条草稿，问「改成整折评论再呈 / 取消」
   const [anchorFail, setAnchorFail] = useState(null);
@@ -2090,6 +2090,7 @@ function App() {
         onOpenElsewhere=${(pr, t) => { setTab(t); setDash(false); setMem(false); openPR(pr); }}
         onDash=${() => { setMem(false); setDash((d) => !d); }}
         onMemory=${memEntry ? () => { setDash(false); setMem((m) => !m); } : null}
+        accountUrl=${!DEMO && BACKEND === 'service' && gh.getToken() ? `${SERVICE_URL}/settings/account` : null}
         onSettings=${() => { setPhase('setup'); setSetupMsg(''); }}
         onGripDown=${onGripDown} onGripReset=${onGripReset}
         onStale=${can('requestRefresh') ? (pr) => {
@@ -2129,7 +2130,8 @@ function App() {
           viewedNo=${Number((/@(\d+)$/.exec(viewed || headSha || '') || [])[1]) || null}
           onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => setRefreshAsk(false)}
           onRefreshReload=${reloadForRefresh}
-          onRefreshRetry=${() => sendRefresh(refreshReq?.note || '')}
+          refreshOwner=${cur?.pr.svc?.is_owner === true}
+          onRefreshRetry=${cur?.pr.svc?.is_owner === true ? () => sendRefresh(refreshReq?.note || '') : null}
           onRefreshDismiss=${() => setRefreshReq(null)}
           onDiff=${diffable(cur) ? () => openDiff() : null}
           onDiffPair=${diffable(cur) ? (a, b) => openDiff(a, b) : null}

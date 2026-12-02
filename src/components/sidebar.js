@@ -90,7 +90,7 @@ function qianCounts(prs, donePrs) {
 export function Sidebar({
   q, hits, searching, prs, donePrs, closedPrs = null, tab, cur, demo, timeAgo, checks = {}, verifyCounts = {},
   qian = null, onQian = () => {},
-  onQuery, onSearch, onClearSearch, onJumpToHit, onTab, onOpenPR, onSettings, onDash, onMemory,
+  onQuery, onSearch, onClearSearch, onJumpToHit, onTab, onOpenPR, onSettings, onDash, onMemory, accountUrl = null,
   onOpenElsewhere = null, onGripDown = null, onGripReset = null,
   // 「可能过时」（docs/DIFF-STALE-TOAST.md）：null＝不标（GitHub 源 / 不能发起更新）；给了就在过时的卡上挂灰标签，点了 onStale(pr)
   onStale = null,
@@ -183,6 +183,7 @@ export function Sidebar({
           <button data-tab="closed" aria-pressed=${tab === 'closed'} class=${'list-tab list-tab-shelf' + (tab === 'closed' ? ' active' : '')} onClick=${() => onTab('closed')}>${S.nav.tabClosed(closedPrs ? closedPrs.length : null)}</button>
           ${onDash && html`<button class="list-tab dash-btn" title=${S.nav.dashTitle} onClick=${onDash}>${S.nav.dash}</button>`}
           ${onMemory && html`<button class="list-tab dash-btn mem-btn" title=${S.nav.memoryTitle} onClick=${onMemory}>${S.nav.memory}</button>`}
+          ${accountUrl && html`<a class="list-tab dash-btn account-btn" href=${accountUrl} target="_blank" rel="noopener noreferrer" title=${S.nav.accountTitle}>${S.nav.account}</a>`}
         </div>
         <nav id="pr-list" class=${tab === 'shelf' ? 'shelf-list' : ''}>
           ${!list.length ? html`<p class="state">${!q.trim() ? emptyMsg

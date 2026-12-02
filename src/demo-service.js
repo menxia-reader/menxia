@@ -91,7 +91,7 @@ function agentPushesRevision() {
 
 // 画可执行器消费「更新」请求（真实世界：PATCH …/refresh-requests/{id}，queued→running→done|failed 只进不退）。
 // done = 先推一版新 revision 再回填 result_revision_no；原 approved/rejected 的回到 open（同 services 侧 D-19）。
-export function advanceRefresh(status, { error } = {}) {
+export function advanceRefresh(status, { error, errorCategory } = {}) {
   const r = state.refreshes[0];
   if (!r || r.status === 'done' || r.status === 'failed') return null;
   if (status === 'done') {
@@ -104,7 +104,7 @@ export function advanceRefresh(status, { error } = {}) {
     }
     r.result_revision_no = n;
   }
-  if (status === 'failed') r.error = error || 'agent 失败';
+  if (status === 'failed') { r.error = error || 'agent 失败'; r.error_category = errorCategory || 'worker_error'; } // svc D-33：真实服务端始终给分类
   r.status = status; r.updated_at = now();
   state.review.updated_at = now();
   event('refresh.updated', r.request_id, { request_id: r.request_id, status });
@@ -343,6 +343,8 @@ export async function runSvcSmoke(docEl) {
   // F3（服务端 D-30）：门下模式的「⋯」菜单里有「账户（导出 / 删号）」，新标签页打开服务端账户页
   const acct = document.querySelector('a.svc-account');
   chk('svc-account-link', acct?.getAttribute('href') === `${SERVICE_URL}/settings/account` && acct?.target === '_blank' && /noopener/.test(acct?.rel || ''), `href=${acct?.getAttribute('href')}`);
+  // svc D-33：侧栏常驻「账户」外链只在非演示的门下数据源给（demo 下点出去会打到正式服务），所以 demo 里必须没有
+  chk('sidebar-account-link-hidden-in-demo', !document.querySelector('a.account-btn'));
   // agy 复审 P3：链接长得要和同菜单的按钮一样（#app a 的朱红 + 下划线不能压过 .btn-ghost）
   const sib = [...document.querySelectorAll('.more-menu button.btn-ghost')][0];
   const as = acct && getComputedStyle(acct), bs = sib && getComputedStyle(sib);

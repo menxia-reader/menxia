@@ -27,7 +27,7 @@ store.js 转发这两个函数；GitHub driver 没有 → `has('requestRefresh')
   - queued →「更新：排队中」；running →「更新：更新中…」；这两态按钮禁用、写「更新中…」。
   - done →「已更新到第 N 版」。正在读的版本比 N 旧时带「刷新看新版」（重拉清单、重开这折到 head）；
     已在新版时带「知道了」。
-  - failed →「没更新成：原因」+「重试」（用上次的 note 再发一次）。
+  - failed：按观看者分两种（menxia-service D-33，2026-12-02），见下节。
 - **done 不常驻**：详情的 `refresh` 永远是最新一条，几周前的 done 若每次开折都挂一条就成噪音。规则（`refreshBarState`）：
   done 只在「本次会话亲眼看着它变的」（live：自己刚点的，或事件推来的）或「正在读的版本 < N」时显示。
   failed 一直显示（是没解决的事，可重试）。
@@ -35,6 +35,21 @@ store.js 转发这两个函数；GitHub driver 没有 → `has('requestRefresh')
   就 `latestRefresh` 一次。done 时同一轮还会有 `revision.created`，原逻辑已经会把当前折切到新 head 并提示。
   同一折重开时保留 live（换折清空），所以切到新版后条子仍在。
 - 重复点：按钮在 queued/running 时禁用；即便两台设备同时点，服务端幂等回同一条。
+
+## 失败条按 `is_owner` 分两种显示（menxia-service D-33）
+
+服务端只对折主返回 `error` 原文，所有人都有 `error_category`；执行器也只跑折主发起的请求。所以：
+
+| 观看者 | 文案 | 重试 |
+|---|---|---|
+| 折主（详情 `is_owner === true`） | `没更新成：<error 原文>`；没有原文时用分类文案 | 有（用上次 note 一键重发） |
+| 其他成员（含非折主的拍板人）、`is_owner` 缺失 | `没更新成（<分类文案>）` | 无 |
+
+分类文案在 `S.refreshReq.category`（`api_refusal` 被模型安全策略拦下、`api_error` 模型服务出错、`error_max_turns` 回合用完、
+`error_during_execution` 执行中出错、`worker_error` 执行器异常结束、`superseded_by_owner` 已被折主的新请求取代），
+其余 / 缺失 / 原型键 →「原因未公开」（`refreshCategoryText` 用 `Object.hasOwn` 取）。非折主分支**不读** `req.error`，
+即使状态里混进了原文也不显示（`test/components.test.js` 锁住）。重试按钮两道闸：`ui.js` 只对折主传 `onRefreshRetry`，
+`RefreshBar` 只在 `st.retry` 为真时画。
 
 ## 演示 / 测试
 
