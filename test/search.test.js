@@ -37,6 +37,13 @@ test('homeTabOf: 待审 / 读毕书架（open 闲折）/ 已画可', () => {
   assert.equal(homeTabOf(PDONE), 'done');
 });
 
+test('homeTabOf（书架 opt-in，2026-12-02）：门下已画可但未 shelved 的读物报「已画可」，不报书架', () => {
+  const svcDone = { ...PDONE, svc: { status: 'approved', read_state: { state: 'done' } } };
+  assert.equal(homeTabOf(svcDone), 'done');
+  // shelved 的已画可折两栏都在（已画可是全量归档），仍报已画可——点过去一定看得见
+  assert.equal(homeTabOf({ ...PDONE, svc: { status: 'approved', read_state: { state: 'shelved' } } }), 'done');
+});
+
 test('hitsElsewhere: 书架栏搜 174 → 报出待审栏的 #174，并标栏；已列出的不重报', () => {
   const prs = [P174, PIDLE];
   const done = [PDONE, PDONE2];

@@ -1,5 +1,7 @@
 svc-account-link
 svc-account-style
+svc-also-shelf-default-off
+svc-also-shelf-put
 svc-anchorfail-bar-shown
 svc-anchorfail-card-marked
 svc-anchorfail-drafts-cleared
@@ -69,6 +71,8 @@ svc-refresh-reopened-open
 svc-refresh-repeat-same
 svc-resume-bar-shown
 svc-resume-jump-scrolls
+svc-shelf-remove-put
+svc-shelf-toggle-shown
 svc-shelve-put
 svc-shown-threads-reloaded
 svc-stale-tag-crumb

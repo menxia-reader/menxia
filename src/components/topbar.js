@@ -6,7 +6,7 @@
 // 从 ui.js 拆出（2026-07-28 还账：ui.js 破 800 行触发指标 #1）。纯展示，只吃 props。
 import { html } from '../../vendor/preact-standalone.mjs';
 import { S } from '../strings.js';
-import { isShelved } from '../track.js';
+import { isShelved, isOnShelf } from '../track.js';
 import { READ_STEPS, percentOf } from '../readsize.js';
 
 // ── 「更新」小框与状态条（门下 D-19）。纯展示：状态取舍在 refreshBarState，组件测试直接测它。 ──
@@ -64,6 +64,8 @@ export function Topbar({
   theme = 'auto', onTheme, style = 'b', onStyle,
   backend = 'github', onBackend, loggedIn = false, onLogin, onLogout, accountUrl,
   onRefresh, onCopyRef, onCarry, onZongpi, onSubmit, onQinci, onReject, onShelve,
+  // 书架 opt-in（docs/SHELF.md）：onAlsoShelf / onShelfToggle 为 null＝不露（GitHub 源）
+  alsoShelf = false, onAlsoShelf = null, onShelfToggle = null,
   nextUp, onNextUp, onNoticeClose,
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：onRefreshReq 为 null＝不露按钮（GitHub 源 / withdrawn / 非拍板人）
   onRefreshReq = null, refreshReq = null, refreshAsk = false, viewedNo = null,
@@ -102,6 +104,10 @@ export function Topbar({
             ${cur && !archived && html`<button class="btn-qinci" disabled=${busy || !onHead}
               title=${onHead ? S.action.merge : S.action.mergeOldRevTitle} aria-label=${S.action.merge}
               onClick=${onQinci}>${S.brand.seal}</button>`}
+            ${/* 书架 opt-in（docs/SHELF.md）：画可旁的「同时加入书架」，默认关。onAlsoShelf 为 null（GitHub 源）不渲染。 */ ''}
+            ${cur && !archived && onAlsoShelf && html`<label class="also-shelf" title=${S.decision.alsoShelfTitle}>
+              <input type="checkbox" checked=${Boolean(alsoShelf)} disabled=${busy}
+                onChange=${(e) => onAlsoShelf(Boolean(e.target.checked))} />${S.decision.alsoShelf}</label>`}
             ${hasMore && html`<button class="btn-ghost more-btn" aria-expanded=${moreOpen}
               title=${S.action.moreTitle} onClick=${onMore}>${S.action.more}</button>`}
             ${/* 「⋯」菜单：一张纸色小面板挂在题签行右下。.more-item 默认藏，.mainbar.more-open 时露
@@ -139,6 +145,9 @@ export function Topbar({
                 ${/* 门下独有动作：留（read-state shelved）/ 关（reject）。GitHub driver 没这两个口就不渲染。 */ ''}
                 ${onShelve && !archived && html`<button class="btn-ghost more-item shelve-btn" title=${S.decision.shelveTitle}
                   onClick=${onShelve}>${S.decision.shelve}</button>`}
+                ${onShelfToggle && archived && cur && html`<button class="btn-ghost more-item shelf-toggle-btn"
+                  title=${isOnShelf(cur.pr) ? S.decision.shelfRemoveTitle : S.decision.shelfAddTitle} disabled=${busy}
+                  onClick=${() => onShelfToggle(!isOnShelf(cur.pr))}>${isOnShelf(cur.pr) ? S.decision.shelfRemove : S.decision.shelfAdd}</button>`}
                 ${onReject && !archived && html`<button class="btn-ghost more-item reject-btn" title=${S.decision.rejectTitle}
                   disabled=${busy || !onHead} onClick=${onReject}>${S.decision.reject}</button>`}
                 ${/* 数据源（M3c）：GitHub ⇄ 门下服务；门下模式下再给登录/登出。 */ ''}

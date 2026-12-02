@@ -21,6 +21,7 @@ export function matchesQuery(pr, query) {
 
 // 一折「住」在哪个栏：open 闲折在读毕书架，其余 open 在待审，已画可的在已画可栏
 // （已画可栏全列 merged，书架只是它的切面，所以 merged 一律报「已画可」——点过去一定看得见）。
+// 2026-12-02 书架改 opt-in（docs/SHELF.md）后，门下已画可但未 shelved 的读物不在书架，这条判定恰好不用改。
 export function homeTabOf(pr) {
   if (pr.merged_at) return 'done';
   return isShelved(pr) ? 'shelf' : 'open';
