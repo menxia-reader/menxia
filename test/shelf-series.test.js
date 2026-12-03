@@ -68,18 +68,19 @@ test('系列名：取标题共同前缀里「 · 」之前；取不到用 proj �
   assert.equal(seriesTitle(c, 'doomsday-textbook'), 'doomsday-textbook', '共同前缀里没有「 · 」也算取不到');
 });
 
-test('系列条目：章数、已读数（阅读状态非 unread 即已读）、更新时间取组内最新', () => {
+test('系列条目：章数、已读数（只有读完 done/shelved 才算，opened/read 不计）、更新时间取组内最新', () => {
   const prs = [
     reading(1, '末日重启 · 第 1 章', { state: 'read', h: 30 }),
     reading(2, '末日重启 · 第 2 章', { state: 'done', h: 2 }),
     reading(3, '末日重启 · 第 3 章', { state: 'unread', h: 10 }),
     reading(4, '末日重启 · 第 4 章', { state: null, h: 50 }),
+    reading(5, '末日重启 · 第 5 章', { state: 'shelved', h: 60 }),
   ];
   const [{ series }] = groupSeries(prs);
   assert.equal(series.title, '末日重启');
   assert.equal(series.proj, 'doomsday-textbook');
-  assert.equal(series.items.length, 4);
-  assert.equal(series.read, 2);
+  assert.equal(series.items.length, 5);
+  assert.equal(series.read, 2, 'read 不计；done、shelved 计');
   assert.equal(series.updatedAt, prs[1].updated_at);
   assert.equal(series.key, 'series:doomsday-textbook');
 });

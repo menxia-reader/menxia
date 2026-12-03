@@ -195,10 +195,10 @@ export function seriesTitle(prs, proj) {
   return name || proj;
 }
 
-/** 系列里「已读」：阅读状态存在且不是 unread（打开过就记 read，读完 done，上架 shelved）。 */
+/** 系列里「已读」：读完才算——阅读状态为 done 或 shelved（只打开过的 read 不计）。 */
 const isChapterRead = (pr) => {
   const st = pr?.svc?.read_state?.state;
-  return Boolean(st) && st !== 'unread';
+  return st === 'done' || st === 'shelved';
 };
 
 /**

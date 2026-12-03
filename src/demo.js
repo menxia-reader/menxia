@@ -172,8 +172,8 @@ const seriesPr = (number, title, state, h) => ({
 });
 const SERIES_OPEN = [
   seriesPr(983, '长夜行 · 第 10 章 归途', 'unread', 6),
-  seriesPr(981, '长夜行 · 第 1 章 出城', 'read', 30),
-  seriesPr(980, '长夜行 · 大纲', 'read', 40),
+  seriesPr(981, '长夜行 · 第 1 章 出城', 'done', 30),
+  seriesPr(980, '长夜行 · 大纲', 'done', 40),
   seriesPr(982, '长夜行 · 第 2 章 渡河', 'unread', 20),
 ];
 

@@ -777,7 +777,7 @@ test('顶栏：已画可折 ⋯ 菜单「加入书架 / 移出书架」，按阅
   const sv = (pr, state) => ({ ...pr, svc: { status: pr.merged_at ? 'approved' : 'open', read_state: state ? { state } : null } });
   const ch = (n, title, state = 'unread', proj = 'doomsday-textbook') =>
     sv({ ...labeled(n, `proj:${proj}`, 'kind:读物', 'wait:闲'), title, created_at: `2026-11-0${(n % 9) + 1}T00:00:00Z` }, state);
-  const book = [ch(11, '末日重启 · 第 2 章', 'read'), ch(12, '末日重启 · 大纲', 'read'), ch(13, '末日重启 · 第 1 章'), ch(14, '末日重启 · 第 10 章')];
+  const book = [ch(11, '末日重启 · 第 2 章', 'done'), ch(12, '末日重启 · 大纲', 'done'), ch(13, '末日重启 · 第 1 章', 'read'), ch(14, '末日重启 · 第 10 章')];
   const base = {
     q: '', hits: null, searching: '', cur: null, demo: false, timeAgo: () => '刚刚',
     onQuery() {}, onSearch() {}, onClearSearch() {}, onJumpToHit() {}, onTab() {}, onOpenPR() {}, onSettings() {},
