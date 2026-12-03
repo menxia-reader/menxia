@@ -261,6 +261,14 @@ aside .brand-row { padding: 0 6px 22px; }
 .shelf-group + .shelf-group, .pr-item + .shelf-group { margin-top: 10px; padding-top: 12px; }
 .shelf-list .pr-item { opacity: .82; }
 .shelf-list .pr-item:hover, .shelf-list .pr-item.active, .shelf-list .pr-item.pr-unread { opacity: 1; }
+/* 书架系列合并入口（docs/SHELF.md「系列」）：<details> 的 summary 长得跟折卡一样，前面一个 ▸/▾ 表示可展开；
+   展开后各章缩进一档、左侧细线，读得出「属于上面那一套」。 */
+.shelf-series { margin: 0; }
+.shelf-series > summary.series-item { list-style: none; cursor: pointer; display: block; min-height: 44px; box-sizing: border-box; }
+.shelf-series > summary.series-item::-webkit-details-marker { display: none; }
+.shelf-series > summary.series-item h3::before { content: '▸ '; color: var(--ink-soft); }
+.shelf-series[open] > summary.series-item h3::before { content: '▾ '; }
+.series-chapters { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--rule, rgba(0,0,0,.12)); }
 /* 清单上的小签：不再是药丸，只是 meta 行里的一个词，用「·」隔开 */
 .unread-chip, .kind-chip, .qian-chip { margin-left: 6px; font-size: var(--t-xs); color: var(--ink-soft); }
 .unread-chip { color: var(--ink); }

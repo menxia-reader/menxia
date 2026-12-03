@@ -3,7 +3,7 @@
 import { html } from '../../vendor/preact-standalone.mjs';
 import { S } from '../strings.js';
 import { folderSummary, DECISIONS_TITLE } from './folder-body.js';
-import { splitShelf, shelfOf, kindOf, qianOf } from '../track.js';
+import { splitShelf, shelfOf, kindOf, qianOf, groupSeries } from '../track.js';
 import { matchesQuery, hitsElsewhere, prNumberOf } from '../search.js';
 import { staleWeeks } from '../stale.js';
 
@@ -121,6 +121,25 @@ export function Sidebar({
   const emptyMsg = tab === 'done' ? S.nav.emptyDone : tab === 'shelf' ? S.nav.emptyShelf
     : tab === 'closed' ? (closedPrs ? S.nav.emptyClosed : S.nav.closedLoading) : S.nav.emptyOpen;
   const card = (pr, extra = {}) => folderCard({ pr, cur, timeAgo, checks, verifyCounts, onStale, onOpenPR, ...extra });
+  // 书架系列合并（docs/SHELF.md「系列」）：同一 proj 下 ≥3 折读物只占一个入口，<details> 点开按章节序列出各折。
+  // 用原生 <details> 而不是 state：本组件纯展示只吃 props；当前折在系列里就默认展开，免得开着的章「看不见」。
+  // `open` 只在含当前折时给 true、否则不给——preact 不会在每次渲染时把用户手动展开的那个收回去。
+  const shelfEntries = (prs, extra) => groupSeries(prs).map((e) => {
+    if (e.pr) return card(e.pr, extra);
+    const s = e.series;
+    const hasCur = s.items.some((p) => p.number === cur?.pr.number);
+    return html`
+              <details key=${s.key} class="shelf-series" data-series=${s.proj} open=${hasCur || undefined}>
+                <summary class=${'pr-item series-item' + (extra.unread ? ' pr-unread' : '')} title=${S.shelf.seriesTitle}>
+                  <h3>${s.title}</h3>
+                  <div class="meta">${S.shelf.seriesMeta(s.items.length, s.read)}${
+                    s.updatedAt ? ` · ${S.shelf.seriesUpdated(timeAgo(s.updatedAt))}` : ''}<span class="kind-chip">${S.shelf.seriesChip}</span></div>
+                </summary>
+                <div class="series-chapters">
+                  ${s.items.map((pr) => card(pr, extra))}
+                </div>
+              </details>`;
+  });
   // 过滤只看当前栏会漏：他在书架栏搜 #174，而那折在待审。当前栏没命中、或查的是折号时，
   // 把别的栏的命中也列出来、标明在哪栏，点了切过去打开（2026-10-27 报告）。
   const elsewhere = q.trim() && (!list.length || prNumberOf(q) != null)
@@ -193,10 +212,10 @@ export function Sidebar({
               ${shelf.unread.length ? html`
                 <p class="shelf-group shelf-group-unread">${S.shelf.unreadGroup(shelf.unread.length)}</p>
                 <p class="shelf-hint">${S.shelf.unreadHint}</p>
-                ${shelf.unread.map((pr) => card(pr, { shelf: true, unread: true }))}` : ''}
+                ${shelfEntries(shelf.unread, { shelf: true, unread: true })}` : ''}
               ${shelf.done.length ? html`
                 <p class="shelf-group">${S.shelf.doneGroup(shelf.done.length)}</p>
-                ${shelf.done.map((pr) => card(pr, { shelf: true }))}` : ''}`}
+                ${shelfEntries(shelf.done, { shelf: true })}` : ''}`}
           ${list.length ? elsewhereBlock : ''}
         </nav>`}
         ${!demo && html`<button class="settings" onClick=${onSettings}>${S.nav.settings}</button>`}

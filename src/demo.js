@@ -161,6 +161,22 @@ const EXTRA_OPEN = [
     ['proj:guanzhi', 'kind:读物', 'wait:闲'], { h: 72 }),
 ];
 
+// 书架系列合并的样例（2026-12-02，docs/SHELF.md「系列」）：同一 proj 的 4 折读物（大纲 + 3 章，数组序故意打乱），
+// 书架里应只占一个「系列」入口，点开按 大纲 → 第 1 章 → 第 2 章 → 第 10 章 排。
+// 合并只在门下服务数据源下生效（判据：折带 `svc`），所以这几折挂一个最小 svc（只有 read_state）冒充门下折——
+// 其余 GitHub demo 折不带 svc，书架照旧逐折列，两种行为在同一屏里都看得见。折号用 98x 段，避开 989–999。
+const seriesPr = (number, title, state, h) => ({
+  ...demoPr(number, title, ['proj:demo-saga', 'kind:读物', 'wait:闲'], { h }),
+  created_at: ago(200 - number),
+  svc: { status: 'open', read_state: { state } },
+});
+const SERIES_OPEN = [
+  seriesPr(983, '长夜行 · 第 10 章 归途', 'unread', 6),
+  seriesPr(981, '长夜行 · 第 1 章 出城', 'done', 30),
+  seriesPr(980, '长夜行 · 大纲', 'done', 40),
+  seriesPr(982, '长夜行 · 第 2 章 渡河', 'unread', 20),
+];
+
 // 整份新增文件的 patch：全行可批
 const PATCH = ['@@ -0,0 +1,' + DOC.split('\n').length + ' @@', ...DOC.split('\n').map((l) => '+' + l)].join('\n');
 
@@ -243,7 +259,7 @@ export const demoApi = {
   verifyToken: async () => ({ repo: {}, canWrite: true, prAccess: true }),
   // 待审清单三摊都要有：PR（主 demo 折）、SHELF_PR（弘文馆）、EXTRA_OPEN（总览分组/关系样本）。
   // MERGED 过滤保留：画可后把折移出清单，「画可后跳没跳折」才可测（no-jump 那条断言的命根）。
-  listOpenPRs: async () => { if (FAIL) throw failErr(); return [PR, SHELF_PR, ...EXTRA_OPEN].filter((p) => !MERGED.has(p.number)); },
+  listOpenPRs: async () => { if (FAIL) throw failErr(); return [PR, SHELF_PR, ...EXTRA_OPEN, ...SERIES_OPEN].filter((p) => !MERGED.has(p.number)); },
   listMergedPRs: async () => [
     {
       ...PR, number: 998, title: '涂归 demo 折 · 已画可（归档样例）',
@@ -1093,6 +1109,42 @@ async function runSmoke(docEl) {
     `found=${elsewhereOk}`);
   document.querySelector('.search-clear')?.click();
   await sleep(200);
+
+  // ── 书架系列合并（2026-12-02，docs/SHELF.md「系列」）──
+  // SERIES_OPEN 4 折（带 svc）在书架里只占一个入口；别的读物（#997 / #993，GitHub 形状）照旧单列。
+  // 展开 → 按章节序；点一章 → 打开那一折。断言完切回待审、重开 #999，后面的断言都以它为当前折。
+  {
+    const crumbOf = () => document.querySelector('.crumb-no')?.textContent || '';
+    const homeCrumb = crumbOf();
+    document.querySelector('.list-tab[data-tab="shelf"]')?.click();
+    await sleep(200);
+    const series = document.querySelectorAll('#pr-list .shelf-series');
+    const head = series[0]?.querySelector('summary.series-item');
+    const loose = [...document.querySelectorAll('#pr-list > .pr-item')].map((b) => b.textContent);
+    chk('shelf-series-one-entry',
+      series.length === 1 && Boolean(head) && head.querySelector('h3')?.textContent.includes('长夜行')
+        && head.textContent.includes('4 章 · 已读 2'),
+      `n=${series.length} head=${head?.textContent.trim().slice(0, 40) || 'NONE'}`);
+    chk('shelf-series-others-still-listed',
+      loose.some((t) => t.includes('#997')) && loose.some((t) => t.includes('#993')) && !loose.some((t) => t.includes('长夜行')),
+      `loose=${loose.length}`);
+    head?.click();
+    await sleep(150);
+    const chapters = [...(series[0]?.querySelectorAll('.series-chapters .pr-item h3') || [])].map((h) => h.textContent.trim());
+    chk('shelf-series-expands-in-order',
+      Boolean(series[0]?.open) && chapters.join('|') === '长夜行 · 大纲|长夜行 · 第 1 章 出城|长夜行 · 第 2 章 渡河|长夜行 · 第 10 章 归途',
+      `open=${series[0]?.open} order=${chapters.join('|')}`);
+    const ch2 = [...(series[0]?.querySelectorAll('.series-chapters .pr-item') || [])].find((b) => b.textContent.includes('第 2 章'));
+    ch2?.click();
+    await sleep(500);
+    chk('shelf-series-chapter-opens', crumbOf().includes('982'), `crumb=${crumbOf()}`);
+    // 复位：回待审、重开 #999
+    document.querySelector('.list-tab[data-tab="open"]')?.click();
+    await sleep(150);
+    [...document.querySelectorAll('#pr-list .pr-item')].find((b) => b.textContent.includes('#999'))?.click();
+    await sleep(600);
+    chk('shelf-series-restore-home', crumbOf() === homeCrumb, `crumb=${crumbOf()} home=${homeCrumb}`);
+  }
 
   // ── 签（按主题归堆，跨状态同架）─────────────────────────────────────
   // demo 里 #999(open) 与 #998(已画可) 共 签:旅行，#997(弘文馆) 挂 签:开发。

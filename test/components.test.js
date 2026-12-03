@@ -769,6 +769,82 @@ test('顶栏：已画可折 ⋯ 菜单「加入书架 / 移出书架」，按阅
   assert.equal(find(Topbar({ ...base, archived: true, cur: { pr: merged(3, 'kind:读物') } }), cls('shelf-toggle-btn')), null, 'GitHub 源不给 onShelfToggle 就不显示');
 });
 
+// ── 书架系列合并（2026-12-02，docs/SHELF.md「系列」）──────────────────────────
+// 同一 proj: 下 ≥3 折读物在书架里只占一个入口（<details>），点开按章节序列出各折；点章 = onOpenPR(那折)。
+{
+  const textOf = (v) => (v == null || typeof v === 'boolean' ? '' : typeof v !== 'object' ? String(v)
+    : Array.isArray(v) ? v.map(textOf).join('') : textOf(v.props?.children));
+  const sv = (pr, state) => ({ ...pr, svc: { status: pr.merged_at ? 'approved' : 'open', read_state: state ? { state } : null } });
+  const ch = (n, title, state = 'unread', proj = 'doomsday-textbook') =>
+    sv({ ...labeled(n, `proj:${proj}`, 'kind:读物', 'wait:闲'), title, created_at: `2026-11-0${(n % 9) + 1}T00:00:00Z` }, state);
+  const book = [ch(11, '末日重启 · 第 2 章', 'done'), ch(12, '末日重启 · 大纲', 'done'), ch(13, '末日重启 · 第 1 章', 'read'), ch(14, '末日重启 · 第 10 章')];
+  const base = {
+    q: '', hits: null, searching: '', cur: null, demo: false, timeAgo: () => '刚刚',
+    onQuery() {}, onSearch() {}, onClearSearch() {}, onJumpToHit() {}, onTab() {}, onOpenPR() {}, onSettings() {},
+  };
+  const seriesOf = (tree) => find(tree, byClass('shelf-series'));
+
+  test('系列：未画可组里同一 proj ≥3 折只占一个入口，标题=系列名，副标题「N 章 · 已读 k」', () => {
+    const other = sv(labeled(20, 'proj:x', 'kind:读物', 'wait:闲'), 'unread');
+    const tree = Sidebar({ ...base, tab: 'shelf', prs: [...book, other], donePrs: [] });
+    const s = seriesOf(tree);
+    assert.ok(s, '有系列条目');
+    const head = find(s, byClass('series-item'));
+    assert.equal(textOf(find(head, (v) => v.type === 'h3')), '末日重启');
+    assert.match(textOf(head), /4 章 · 已读 2/);
+    assert.match(JSON.stringify(tree), /"t20"/, '别的读物照旧单列，不被挤没');
+    assert.match(JSON.stringify(tree), /未画可 · 5/, '组计数仍按折数');
+    assert.match(JSON.stringify(tree), /读毕书架 5/, 'tab 计数不变');
+  });
+
+  test('系列：展开后按章节序列出各折（大纲在前，第 N 章按 N）；点某章 = 打开那一折', () => {
+    const opened = [];
+    const tree = Sidebar({ ...base, tab: 'shelf', prs: book, donePrs: [], onOpenPR: (p) => opened.push(p.number) });
+    const list = find(seriesOf(tree), byClass('series-chapters'));
+    const titles = [];
+    (function walk(v) {
+      if (!v || typeof v !== 'object') return;
+      if (Array.isArray(v)) return v.forEach(walk);
+      if (v.type === 'h3') titles.push(textOf(v));
+      walk(v.props?.children);
+    })(list);
+    assert.deepEqual(titles, ['末日重启 · 大纲', '末日重启 · 第 1 章', '末日重启 · 第 2 章', '末日重启 · 第 10 章']);
+    const card13 = find(list, (v) => v.props?.class?.includes?.('pr-item') && textOf(v).includes('第 1 章'));
+    card13.props.onClick();
+    assert.deepEqual(opened, [13]);
+  });
+
+  test('系列：读毕组同样合并（shelved 的已画可折）', () => {
+    const done = [1, 2, 3].map((n) => sv({ ...merged(30 + n, 'proj:saga', 'kind:读物'), title: `长篇 · 第 ${n} 章` }, 'shelved'));
+    const tree = Sidebar({ ...base, tab: 'shelf', prs: [], donePrs: done });
+    const s = seriesOf(tree);
+    assert.ok(s, '读毕组也合并');
+    assert.equal(textOf(find(find(s, byClass('series-item')), (v) => v.type === 'h3')), '长篇');
+    assert.match(textOf(s), /3 章 · 已读 3/);
+    assert.match(JSON.stringify(tree), /读毕 · 3/);
+  });
+
+  test('系列：<3 折不合并；GitHub 源（无 svc）不合并；已画可/待审栏不合并', () => {
+    const two = book.slice(0, 2);
+    assert.equal(seriesOf(Sidebar({ ...base, tab: 'shelf', prs: two, donePrs: [] })), null, '2 折照旧单列');
+    const gh = book.map(({ svc: _s, ...p }) => p);
+    assert.equal(seriesOf(Sidebar({ ...base, tab: 'shelf', prs: gh, donePrs: [] })), null, 'GitHub 模式不变');
+    const done = [1, 2, 3].map((n) => sv({ ...merged(30 + n, 'proj:saga', 'kind:读物'), title: `长篇 · 第 ${n} 章` }, 'shelved'));
+    assert.equal(seriesOf(Sidebar({ ...base, tab: 'done', prs: [], donePrs: done })), null, '已画可栏照旧逐折列');
+  });
+
+  test('系列：当前打开的折在系列里 → 系列默认展开；否则收起', () => {
+    assert.ok(!seriesOf(Sidebar({ ...base, tab: 'shelf', prs: book, donePrs: [] })).props.open);
+    assert.equal(seriesOf(Sidebar({ ...base, tab: 'shelf', prs: book, donePrs: [], cur: { pr: book[2] } })).props.open, true);
+  });
+
+  test('系列：搜索仍能直接搜到单章（命中 <3 折时单列）', () => {
+    const tree = Sidebar({ ...base, tab: 'shelf', q: '第 10 章', prs: book, donePrs: [] });
+    assert.equal(seriesOf(tree), null);
+    assert.match(JSON.stringify(tree), /末日重启 · 第 10 章/);
+  });
+}
+
 // ── 「更新」（门下 D-19）：状态条 + 按钮 ──
 {
   const { RefreshBar, refreshBarState } = await import('../src/components/topbar.js');

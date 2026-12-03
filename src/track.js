@@ -138,6 +138,102 @@ export function shelfOf(prs, donePrs) {
   };
 }
 
+// ── 书架系列合并（2026-12-02，docs/SHELF.md「系列」）──
+// 他原话：「怎么书架里只剩下书了，能不能一个入口，这些分章呢」——一套书 16 折（大纲 + 15 章）把
+// 别的读物挤没了。规则（Hermes 定）：书架两组里，同一 `proj:`（第一个，即主项目）下的读物 ≥3 折
+// 合成一个系列入口；<3 照旧单列。**只在门下服务数据源（折带 svc）下生效**，GitHub 模式原样。
+// 只改书架的呈现，不改分组判据、不改计数；搜索与其他栏不受影响。
+export const SERIES_MIN = 3;
+const PREFACE_RE = /大纲|目录|导读/;
+const CN_DIGIT = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+/** 中文数字（到「百」）转整数；认不出返回 null。 */
+function cnNumber(s) {
+  let total = 0, cur = 0;
+  for (const c of s) {
+    if (c in CN_DIGIT) cur = CN_DIGIT[c];
+    else if (c === '十') { total += (cur || 1) * 10; cur = 0; }
+    else if (c === '百') { total += (cur || 1) * 100; cur = 0; }
+    else return null;
+  }
+  return total + cur;
+}
+
+/** 标题里的「第 N 章」（阿拉伯或中文数字）；没有返回 null。 */
+export function chapterNo(title) {
+  const m = /第\s*([0-9]+|[零〇一二两三四五六七八九十百]+)\s*章/.exec(String(title || ''));
+  if (!m) return null;
+  return /^[0-9]+$/.test(m[1]) ? Number(m[1]) : cnNumber(m[1]);
+}
+
+const createdMs = (pr) => Date.parse(pr?.created_at || '') || 0;
+
+/** 章节序：大纲/目录/导读最前 → 第 N 章按 N → 其余按创建时间；同级按折号兜底稳定。不改原数组。 */
+export function chapterOrder(prs) {
+  const rank = (pr) => {
+    const n = chapterNo(pr.title);
+    if (n == null && PREFACE_RE.test(pr.title || '')) return [0, createdMs(pr)];
+    if (n != null) return [1, n];
+    return [2, createdMs(pr)];
+  };
+  return [...(prs || [])].map((pr) => ({ pr, r: rank(pr) }))
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || String(a.pr.number).localeCompare(String(b.pr.number), undefined, { numeric: true }))
+    .map((x) => x.pr);
+}
+
+/** 系列名：各折标题共同前缀里「 · 」之前的部分；取不到用 proj 名（已去掉 proj: 前缀）。 */
+export function seriesTitle(prs, proj) {
+  const titles = (prs || []).map((p) => String(p.title || ''));
+  let prefix = titles[0] || '';
+  for (const t of titles.slice(1)) {
+    let i = 0;
+    while (i < prefix.length && i < t.length && prefix[i] === t[i]) i++;
+    prefix = prefix.slice(0, i);
+  }
+  const cut = prefix.indexOf(' · ');
+  const name = cut >= 0 ? prefix.slice(0, cut).trim() : '';
+  return name || proj;
+}
+
+/** 系列里「已读」：读完才算——阅读状态为 done 或 shelved（只打开过的 read 不计）。 */
+const isChapterRead = (pr) => {
+  const st = pr?.svc?.read_state?.state;
+  return st === 'done' || st === 'shelved';
+};
+
+/**
+ * 把书架某一组的折清单变成条目序列：`{ pr }`（单折）或 `{ series }`（合并入口）。
+ * 系列条目占它第一个成员原本的位置（清单本按更新倒序 → 即组内最新那折的位置），其余成员不再单列。
+ * series = { key, proj, title, items（章节序）, read, updatedAt }。
+ */
+export function groupSeries(prs) {
+  const list = prs || [];
+  const keyOf = (pr) => (pr?.svc && kindOf(pr) === READING ? projsOf(pr)[0] || null : null);
+  const byProj = new Map();
+  for (const pr of list) {
+    const k = keyOf(pr);
+    if (!k) continue;
+    if (!byProj.has(k)) byProj.set(k, []);
+    byProj.get(k).push(pr);
+  }
+  const out = [];
+  const placed = new Set();
+  for (const pr of list) {
+    const k = keyOf(pr);
+    const members = k && byProj.get(k);
+    if (!members || members.length < SERIES_MIN) { out.push({ pr }); continue; }
+    if (placed.has(k)) continue;
+    placed.add(k);
+    const updatedAt = members.map((p) => p.updated_at).filter(Boolean)
+      .reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a), members[0].updated_at || null);
+    out.push({ series: {
+      key: `series:${k}`, proj: k, title: seriesTitle(members, k), items: chapterOrder(members),
+      read: members.filter(isChapterRead).length, updatedAt,
+    } });
+  }
+  return out;
+}
+
 // ── 关系标记 `<!-- menxia-rel: needs=#49; supersedes=#48,#50; unblocks=… -->` ──
 // 形状照抄写入侧 `menxia-mcp/src/track.ts` 的 REL_MARKER_RE，与 `happy-session` 同族。
 const REL_RE = /<!--\s*menxia-rel:\s*([^>]*?)\s*-->/i;

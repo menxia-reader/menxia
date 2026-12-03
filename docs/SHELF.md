@@ -35,7 +35,26 @@ Charlie 原话：「我很久没打开书架了，有些东西画可了为什么
 - **搜索「住在哪栏」**（`search.js` `homeTabOf`）：已画可的折一律报「已画可」，因为已画可栏全量列出、点过去一定看得见；已画可但未 shelved 的读物也因此报「已画可」，不再暗示在书架。
 - 「未画可」组判据不变。
 
+## 系列合并（2026-12-02）
+
+Charlie 原话：「怎么书架里只剩下书了，能不能一个入口，这些分章呢」。当时「未画可」里有 16 折同一套书（《末日重启》大纲 + 第 1–15 章，都是 `proj:doomsday-textbook` + `kind:读物` + `wait:闲`），把别的读物挤没了。
+
+规则（Hermes 定）：
+
+1. 书架两组（未画可、读毕）里，同一 `proj:`（取第一个，即主项目）下的 `kind:读物` **≥3 折**合成一个「系列」入口；<3 折照旧单列。
+2. 系列条目：标题 = 各折标题共同前缀里「 · 」之前的部分（如「末日重启」），取不到用 proj 名（去掉 `proj:`）；副标题「N 章 · 已读 k」，更新时间取组内最新 `updated_at`。
+   - 「已读」= 读完才计：阅读状态为 `done` 或 `shelved`；只打开过（`read`）、`unread`、未标记都不计。
+3. 点开（原生 `<details>`）按章节序列出各折：大纲/目录/导读最前 → 标题里「第 N 章」（阿拉伯或中文数字）按 N → 其余按创建时间。点某章 = 打开那一折，和单折卡完全一样（同一个 `folderCard`）。
+4. 系列条目占它第一个成员在原清单里的位置（清单按更新倒序 → 即组内最新那折的位置）。
+5. 当前打开的折在某系列里 → 该系列默认展开，免得开着的章在侧栏「看不见」。
+6. **只在门下服务数据源下生效**（判据：折带 `svc`，与 `isReadDone` 同一口径）；GitHub 模式原样逐折列。
+7. 不改的：分组判据、组标题与 tab 上的计数（仍按折数）、待审/已画可/已关栏、搜索（过滤后命中 <3 折自然单列，单章可直接搜到）。
+
+代码：`track.js` `groupSeries` / `chapterOrder` / `seriesTitle` / `chapterNo`（纯函数）；`components/sidebar.js` `shelfEntries`；文案 `strings.js` `S.shelf.series*`；样式 `.shelf-series` / `.series-item` / `.series-chapters`。
+demo：`src/demo.js` `SERIES_OPEN`（「长夜行」大纲 + 3 章，挂最小 `svc` 冒充门下折）。
+
 ## 测试
 
+- 系列：`test/shelf-series.test.js`（分组、排序、命名、门槛、仅门下）；`test/components.test.js`「系列：…」六条（两组都合并、<3/GitHub/已画可栏不合并、点章开折、默认展开、搜索单章）；浏览器冒烟 `shelf-series-*` 五条（`src/demo.js`）。
 - 单元：`test/components.test.js`「opt-in」「画可勾同时加入书架」「withReadState」「顶栏：…书架」几条；`test/search.test.js` homeTabOf opt-in 一条。
 - 浏览器（门下 demo 自检 `src/demo-service.js`）：`svc-also-shelf-default-off` / `svc-also-shelf-put` / `svc-shelf-toggle-shown` / `svc-shelf-remove-put`。

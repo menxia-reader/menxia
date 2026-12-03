@@ -312,6 +312,11 @@ export const S = deepFreeze({
     unreadHint: '弘文馆遗留，还没看过；读完画可即归位。',
     unreadChip: '未画可',
     doneGroup: (n) => `读毕 · ${n}`,
+    // 系列合并入口（2026-12-02，docs/SHELF.md「系列」）：同一 proj 下 ≥3 折读物只占一个入口
+    seriesMeta: (n, k) => `${n} 章 · 已读 ${k}`,
+    seriesUpdated: (ago) => `更新于 ${ago}`,
+    seriesChip: '系列',
+    seriesTitle: '一套分章的读物，点开看各章',
   },
 
   // 手机底栏：窄屏读折时把「判 / 提交 / 画可」钉在视口底缘，随手可点（顶栏那几个钮会随正文滚走）。
