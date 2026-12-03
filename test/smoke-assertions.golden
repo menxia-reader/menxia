@@ -100,6 +100,11 @@ search-hits-found
 search-input-exists
 search-jump-flash
 search-pr-number-cross-tab
+shelf-series-chapter-opens
+shelf-series-expands-in-order
+shelf-series-one-entry
+shelf-series-others-still-listed
+shelf-series-restore-home
 shown-threads>=1
 stale-empty-draft-opens-editor
 stale-empty-draft-still-clickable
