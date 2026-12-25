@@ -1,16 +1,33 @@
+# 全套测试。合并闸（merge-gate.yml）认这里跑出来的结果，说明见 docs/MERGE-GATE.md。
+# job 的 name 就是 scripts/gate/gate.config.json 里 requiredChecks 认的名字，改名要两边一起改。
+# `edited` 也触发：PR 改了「要合进哪个分支」时，测试要对着新的目标重跑。
 name: test
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PR 上只留最新一次；main 上每次都跑完
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
     name: 单元（纯逻辑）
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
+      # 在分支上手动跑出来的绿，不能拿来顶替 PR 自己那次（对着合并结果跑的）测试
+      - name: 手动触发只许在主干上
+        if: github.event_name == 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: exit 1
       # prepush.test.js 要读历史提交（lastCodeCommit~1、写死的 952eedb/ff5837c、HEAD~1），
       # 默认的 fetch-depth: 1 浅克隆下这 3 条必红（2026-11-03 查实）
       - uses: actions/checkout@v4
@@ -33,7 +50,12 @@ jobs:
   browser:
     name: 浏览器（DOM 单元 + 端到端冒烟）
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
+      # 在分支上手动跑出来的绿，不能拿来顶替 PR 自己那次（对着合并结果跑的）测试
+      - name: 手动触发只许在主干上
+        if: github.event_name == 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -44,3 +66,37 @@ jobs:
       - run: ./test/run-browser.sh
         env:
           CHROME: ${{ steps.setup-chrome.outputs.chrome-path }}
+
+  gate-selftest:
+    name: gate-selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 手动触发只许在主干上
+        if: github.event_name == 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+        run: exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/gate/gate.selftest.mjs
+
+  # 主干上测试红了：开一条 issue。main 就是线上，红了等于线上可能已经坏了
+  alarm:
+    name: alarm
+    needs: [unit, browser, gate-selftest]
+    if: failure() && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/gate/gate.mjs alarm \
+            --title "合并闸告警：main 上的测试红了（${GITHUB_SHA:0:7}）" \
+            --body "main ${GITHUB_SHA} 上的测试没过：${RUN_URL}。这个仓库的 main 就是线上，先看要不要回退，修好后关掉这条 issue。"
