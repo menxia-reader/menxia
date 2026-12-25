@@ -33,6 +33,8 @@ TIMEOUT="${TIMEOUT:-600}"
 
 SHA="${1:-$(git rev-parse origin/main 2>/dev/null)}"
 [ -n "$SHA" ] || { echo "✖ 取不到 sha（先 git fetch，或直接传一个）"; exit 1; }
+# 本地没有这个提交的话，下面比不出「这次改了哪些文件」，会当成「没动前端」放过去
+git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo "✖ 本地没有提交 ${SHA:0:7}（先 git fetch origin main）"; exit 1; }
 SHORT="${SHA:0:7}"
 
 # 挂了先问 GitHub 自己有没有事。2026-08-06 那次我是人肉查了半天才发现是官方事故
@@ -101,7 +103,7 @@ echo "✔ 构建 built（${SHORT}）"
 #    只比这次**真改过**的文件——拿没变的文件比 md5 相同，证明不了部署过。
 #    用 while read 而不是 mapfile：macOS 自带的是 bash 3.2，`mapfile` 是 bash 4+ 才有的，
 #    在他机器上直接 "command not found" 然后一路 unbound variable（2026-08-06 实测栽过）。
-base="$(git rev-parse "$SHA^" 2>/dev/null || echo '')"
+base="$(git rev-parse -q --verify "$SHA^" 2>/dev/null || true)"   # 看不到上一个提交（浅克隆）就留空，下面全比
 changed=()
 while IFS= read -r line; do
   [ -n "$line" ] && changed+=("$line")
@@ -116,7 +118,7 @@ fi
 
 bad=0
 for f in "${changed[@]}"; do
-  [ -f "$f" ] || continue                      # 本次删掉的文件，跳过
+  git cat-file -e "$SHA:$f" 2>/dev/null || continue   # 本次删掉的文件，跳过（看提交里有没有，不看工作树）
   want="$(git show "$SHA:$f" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   got="$(curl -fsSL "$SITE/$f?cachebust=$$-$RANDOM" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   if [ "$want" = "$got" ]; then
