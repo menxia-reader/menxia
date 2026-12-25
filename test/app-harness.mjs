@@ -9,6 +9,7 @@
 // 用法：一个测试文件 = 一个进程 = 开一次 App（node --test 按文件分进程）。
 //   const app = await bootApp({ reviews: [review('rv_…', '标题', { questions })] });
 //   app.click(el); app.type(el, '字'); await app.until(() => …); app.service.decisions …
+// 要测「没送达、被退回的判」那条路，开机时给 outbox（见 returnedRuling），台子才装一个内存里的假 IndexedDB。
 import { createRequire } from 'node:module';
 
 // ───────────────────────── 假页面 ─────────────────────────
@@ -242,6 +243,43 @@ function installPage({ width }) {
   g.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
 }
 
+// ───────────────────────── 假 IndexedDB ─────────────────────────
+// 内存里的一个最小的库，只够 src/offline.js 用：open → 各 store 的 put / get / getAll / delete，每个请求下一拍回信。
+// 只有 bootApp 给了 outbox 才装；不装时 offline.js 当作「没有离线能力」，和原来一样。
+function installIndexedDB(outboxItems) {
+  const stores = new Map([['outbox', { keyPath: 'id', rows: new Map(outboxItems.map((it) => [it.id, structuredClone(it)])) }]]);
+  const copy = (s) => [...s.rows.values()].map((v) => structuredClone(v));
+  // read.gate：压住「读整张清单」的回信（库慢）。读到的是发请求那一刻的清单，之后才出库的项它照样带着，放行了才回。
+  const read = { gate: null, waiting: 0 };
+  const request = (fn, gate = null) => {
+    const r = {};
+    const answer = () => { try { r.result = fn(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } };
+    setTimeout(() => (gate ? gate.then(answer) : answer()), 0);
+    return r;
+  };
+  const handle = (s) => ({
+    put: (v) => request(() => { s.rows.set(v[s.keyPath], structuredClone(v)); return v[s.keyPath]; }),
+    get: (k) => request(() => structuredClone(s.rows.get(k))),
+    getAll: () => {
+      if (!read.gate) return request(() => copy(s));
+      const rows = copy(s); read.waiting += 1;
+      return request(() => { read.waiting -= 1; return rows; }, read.gate);
+    },
+    delete: (k) => request(() => { s.rows.delete(k); }),
+  });
+  const db = {
+    objectStoreNames: { contains: (n) => stores.has(n) },
+    createObjectStore: (n, { keyPath }) => { stores.set(n, { keyPath, rows: new Map() }); return handle(stores.get(n)); },
+    transaction: (n) => ({ objectStore: () => handle(stores.get(n)) }),
+  };
+  globalThis.indexedDB = { open: () => { const r = {}; setTimeout(() => { r.result = db; r.onupgradeneeded?.(); r.onsuccess?.(); }, 0); return r; } };
+  return {
+    items: () => copy(stores.get('outbox')),
+    holdReads: () => { let open; read.gate = new Promise((r) => { open = r; }); return () => { read.gate = null; open(); }; },
+    readsWaiting: () => read.waiting,
+  };
+}
+
 // ───────────────────────── 假门下服务 ─────────────────────────
 const DOC = '# 标题\n\n第一段正文。\n\n## 第一节\n\n内容一。\n\n## 第二节\n\n内容二。\n';
 const DOC_PATH = 'docs/doc1.md';
@@ -259,6 +297,9 @@ export const draft = (reviewId, id, note) => ({ id, path: DOC_PATH, ref: `${revi
   quote: '第一段正文。', quoteRaw: '第一段正文。', prefix: '', suffix: '', note, ts: 1 });
 /** 一道必答的单选题。 */
 export const question = (id, prompt) => ({ id, prompt, kind: 'single_choice', required: true, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+/** 一条先前没送达、被退回的判（留在 outbox 里的那种）：打开这一折时，判框会带着它的原文重新打开。 */
+export const returnedRuling = (reviewId, id, body) => ({ id, kind: 'issueComment', pr: reviewId, body, repo: '', backend: 'service', ref: `${reviewId}@1`,
+  answers: [], createdAt: stamp(), tries: 1, dead: { status: 400, message: '当时没被接受' } });
 
 function fakeService(reviews) {
   // decisions：落了库的决定；decisionPosts：发来过的每一个决定请求（被拦下的也记）；contentHits：取过哪一折哪一版的正文；
@@ -360,8 +401,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 以「门下服务数据源、已登录」的状态开一次 App。width ≤ 900 即手机档（底栏那一套按钮是手机档用的）。
  * 返回读者能做的几个动作 + 假服务的账本。
  */
-export async function bootApp({ width = 390, reviews, drafts = {} }) {
+export async function bootApp({ width = 390, reviews, drafts = {}, outbox = null }) {
   installPage({ width });
+  // outbox：[returnedRuling(…)…]，开机前就留在本机 outbox 里的项；给了才有 IndexedDB
+  const idb = outbox ? installIndexedDB(outbox) : null;
   // drafts：{ 折号: [草稿…] }，开机前就在本机存着的涂归草稿
   for (const [id, items] of Object.entries(drafts)) localStorage.setItem(`zhupi.drafts.${id}`, JSON.stringify({ items }));
   const service = fakeService(reviews);
@@ -416,6 +459,11 @@ export async function bootApp({ width = 390, reviews, drafts = {} }) {
     })),
     /** 浮在正文上方的那条临时提示的字（没有就是空串）。 */
     notice: () => $('.notice-layer .notice')?.textContent || '',
+    /** 本机 outbox 里眼下留着的项。 */
+    outbox: () => (idb ? idb.items() : []),
+    /** 把「读 outbox 清单」的回信先压住（要开机时给过 outbox）：返回的函数一调就放行；outboxReadsWaiting() 是压着几个。 */
+    holdOutboxReads: () => idb.holdReads(),
+    outboxReadsWaiting: () => (idb ? idb.readsWaiting() : 0),
     /** 这一折本机存着的涂归草稿。 */
     savedDrafts: (id) => JSON.parse(localStorage.getItem(`zhupi.drafts.${id}`) || '{}').items || [],
     /** 手机底栏上的某颗按钮（按字找）。 */

@@ -9,11 +9,17 @@
 //   - 一次发送回来时，只收发出它的那一张卡：这期间在别的折上、或在同一折上收了又开的卡是另一张，
 //     它和里面的字原样留着。判 / 画可 / 关 同一条规矩。
 //   - 发送在路上时，卡上的发送钮（和「更新」小框的确认钮）按不动，同一件事不会发两遍。
+//   - 先前没送达、被退回的判，打开那一折时会带着原文填回判框。改过再发、发成了，这条就算送达：
+//     这期间又带着它的原文重开的卡（离开这一折又回来、或把卡收了又开）一并收起，不留一张还能再发一遍的卡；
+//     已经送达的那条也不会再被填回判框。
+//     别的折上那张填回了**另一条**退回的判、正在改的卡，不归它管。
+//   - 「更新」小框同一条规矩：请求在路上时取消了又打开的小框是另一个，先前那条发成后它和新写的说明都留着；
+//     没取消过的小框（哪怕这期间又点了一次「更新」）还是原来那个，发成了照常收。
 //
 // 整个 App 真跑起来测（test/app-harness.mjs）：点按钮、打字，看假服务收到的请求。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bootApp, review, question, dispatch } from './app-harness.mjs';
+import { bootApp, review, question, dispatch, returnedRuling } from './app-harness.mjs';
 
 // 每条用例用自己的一折，互不牵连
 const R = (n, title) => ({ id: `rv_01AAAAAAAAAAAAAAAAAAAAAAA${n}`, title });
@@ -31,6 +37,16 @@ const RC = R('C', '判在路上再按发送的那一折');
 const RD = R('D', '画可在路上再按发送的那一折');
 const RE = R('E', '关在路上再按发送的那一折');
 const RF = R('F', '更新在路上再按确认的那一折');
+const RG = R('G', '退回的判在路上、离开又回来的那一折');
+const RH = R('H', '退回的判在路上、判框收了又开的那一折');
+const RI = R('I', '退回的判先发出去的那一折');
+const RJ = R('J', '另一条退回的判正在改的那一折');
+const RK = R('K', '更新在路上、小框取消了又开的那一折');
+const RL = R('L', '中途去看一眼的那一折');
+const RM = R('M', '退回的判发成时、正好回到的那一折');
+const RN = R('N', '更新在路上、又点了一次更新的那一折');
+// 开机前就留在本机、先前没送达被退回的判：每折一条，原文各不相同
+const RETURNED = { [RG.id]: '第一节的口径要改', [RH.id]: '第二节的图要换', [RI.id]: '结论先别下', [RJ.id]: '附录的数字对不上', [RM.id]: '摘要太长' };
 const optional = (q) => ({ ...q, required: false });
 const app = await bootApp({
   width: 1440,
@@ -40,7 +56,9 @@ const app = await bootApp({
     review(R6.id, R6.title),
     ...[R7, R8, R9, RC, RF].map((r) => review(r.id, r.title)),
     ...[RB, RD, RE].map((r) => review(r.id, r.title, { questions: [question('q1', '选 A 还是 B？')] })),
+    ...[RG, RH, RI, RJ, RK, RL, RM, RN].map((r) => review(r.id, r.title)),
   ],
+  outbox: Object.entries(RETURNED).map(([id, text]) => returnedRuling(id, `returned-${id.slice(-1)}`, text)),
 });
 const { $, $$, until, service } = app;
 const sendButton = () => $$('.zongpi-card .anno-save').pop();
@@ -348,4 +366,165 @@ test('「更新」在路上时，小框的确认钮按不动，再确认不会�
   }
   await until(() => !box(), '发成后小框收起');
   assert.deepEqual(posts(), [{ review_id: RF.id, note: typed }]);
+});
+
+// ── 退回的判：改过再发，发送在路上时 ──
+const outboxFor = ({ id }) => app.outbox().filter((it) => it.pr === id).map((it) => it.body);
+/** 直接点清单换折（不经 openReview：它会先按「作罢」把眼前的卡收掉，那是另一个动作）。 */
+const goTo = async ({ id, title }) => {
+  app.click(app.listItem(title));
+  await until(() => app.openId() === id && $('#doc [data-line]'), `打开 ${title}`);
+};
+/** 打开带着一条退回的判的折：等判框带着原文打开，把它改成 fixed。 */
+const openReturnedAndFix = async (r, fixed) => {
+  await openReview(r);
+  await until(() => app.card()?.note === RETURNED[r.id], '退回的判带着原文填回判框');
+  assert.deepEqual(outboxFor(r), [RETURNED[r.id]]);
+  app.type(noteBox(), fixed);
+};
+/** 先前那条判发成、退回的那条出库之后：卡已收起，只落了一条，再按「判」是一张空卡。settle：断言之前还要等的事。 */
+const assertDeliveredOnce = async (r, fixed, settle = async () => {}) => {
+  await until(() => recordedFor(r).length > 0, '改过的判落库');
+  await until(() => outboxFor(r).length === 0, '退回的那条出库');
+  await settle();
+  await app.sleep(50);
+  assert.equal(app.card(), null, '这条已经送达：带着它的原文重开的卡应一并收起');
+  assert.deepEqual(recordedFor(r).map((d) => [d.verdict, d.note]), [['request_changes', fixed]], '只落一条判');
+  assert.deepEqual(postsFor(r).map((p) => p.note), [fixed], '只发过一次');
+  app.click(judgeButton());
+  await until(() => app.card(), '再按「判」');
+  assert.equal(app.card().note, '', '再开的是一张空卡，不再带着已送达的那条');
+};
+
+test('退回的判改过再发，发送在路上时离开这一折又回来：发成后带着原文重开的卡一并收起，只落一条判，outbox 清空', async () => {
+  const fixed = '第一节的口径要改（已补上依据）';
+  await openReturnedAndFix(RG, fixed);
+  const release = service.holdDecisions();
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(RG).length === 1, '判发到服务端');
+    await goTo(RL);
+    await goTo(RG);
+    await until(() => app.card()?.note === RETURNED[RG.id], '发送还在路上：退回的那条又带着原文填回判框');
+  } finally {
+    release();
+  }
+  await assertDeliveredOnce(RG, fixed);
+});
+
+test('退回的判改过再发，发送在路上时把判框收了又开：发成后带着原文重开的卡一并收起，只落一条判，outbox 清空', async () => {
+  const fixed = '第二节的图要换（换成今年的）';
+  await openReturnedAndFix(RH, fixed);
+  const release = service.holdDecisions();
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(RH).length === 1, '判发到服务端');
+    app.click(judgeButton());
+    await until(() => !app.card(), '判框收起');
+    app.click(judgeButton());
+    await until(() => app.card()?.note === RETURNED[RH.id], '发送还在路上：重开的卡带着退回的原文');
+  } finally {
+    release();
+  }
+  await assertDeliveredOnce(RH, fixed);
+});
+
+test('退回的判改过再发，发成的那一刻正好回到这一折：已经送达的那条不再填回判框，只落一条判', async () => {
+  const fixed = '摘要太长（压到三行）';
+  await openReturnedAndFix(RM, fixed);
+  const release = service.holdDecisions();
+  let answerRead = () => {};
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(RM).length === 1, '判发到服务端');
+    await goTo(RL);
+    await until(() => app.outboxReadsWaiting() === 0, '库里没有在路上的读');
+    answerRead = app.holdOutboxReads();                 // 库慢：回到这一折时读 outbox 的那一次，回信晚于判发成
+    await goTo(RM);
+    await until(() => app.outboxReadsWaiting() > 0, '回到这一折，正在读 outbox（读到的清单里还有那条）');
+    assert.equal(app.card(), null);
+  } finally {
+    release();
+  }
+  await assertDeliveredOnce(RM, fixed, async () => { answerRead(); await until(() => app.outboxReadsWaiting() === 0, '读 outbox 的回信到了'); });
+});
+
+test('一条退回的判发成时，另一折上填回了另一条退回的判、正在改的卡不收，改的字都在，它那条还在 outbox', async () => {
+  const fixed = '结论先别下（等对照组）';
+  const editing = '附录的数字对不上：表 3 第二行';
+  await openReturnedAndFix(RI, fixed);
+  const release = service.holdDecisions();
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(RI).length === 1, '判发到服务端');
+    await goTo(RJ);
+    await until(() => app.card()?.note === RETURNED[RJ.id], '另一折自己那条退回的判填回判框');
+    app.type(noteBox(), editing);
+  } finally {
+    release();
+  }
+  await until(() => recordedFor(RI).length === 1, '先前那条判落库');
+  await until(() => outboxFor(RI).length === 0, '先前那条出库');
+  await app.sleep(50);
+  assert.equal(app.openId(), RJ.id);
+  assert.equal(app.card()?.note, editing, '另一折上正在改的卡不该被收，字应留着');
+  assert.deepEqual(outboxFor(RJ), [RETURNED[RJ.id]], '另一折那条退回的判还没发，应还在 outbox');
+  assert.deepEqual(postsFor(RJ), [], '另一折上没人按过发送');
+
+  app.click(sendButton());                              // 这张卡照常能发，发成后它那条才出库
+  await until(() => recordedFor(RJ).length === 1, '另一折的判落库');
+  await until(() => !app.card() && outboxFor(RJ).length === 0, '发成后卡收起、那条出库');
+  assert.deepEqual(recordedFor(RJ).map((d) => d.note), [editing]);
+  assert.deepEqual(recordedFor(RI).map((d) => d.note), [fixed]);
+});
+
+test('「更新」在路上时把小框取消了又打开、接着写：先前那条发成后，重开的小框不收，新写的说明还在', async () => {
+  await openReview(RK);
+  const box = () => $('.refresh-ask textarea');
+  const openBox = async (what) => { app.click($('.refresh-req-btn')); await until(box, what); };
+  const posts = () => service.refreshPosts.filter((p) => p.review_id === RK.id);
+  const first = '第一节的引用补全';
+  const second = '另外：把图 1 换成新版';
+  await openBox('「更新」小框打开');
+  app.type(box(), first);
+
+  const release = service.holdRefresh();
+  try {
+    dispatch($('.refresh-ask'), { type: 'submit', bubbles: true });
+    await until(() => posts().length === 1, '「更新」请求发到服务端');
+    app.click($('.refresh-ask .refresh-cancel'));
+    await until(() => !box(), '小框收起');
+    await openBox('小框再打开');
+    app.type(box(), second);
+  } finally {
+    release();
+  }
+  await until(() => $('.refresh-req-btn')?.disabled, '先前那条「更新」发成');
+  await app.sleep(50);
+  assert.equal(box()?.value, second, '重开的小框不该被收，新写的说明应留着');
+  assert.deepEqual(posts(), [{ review_id: RK.id, note: first }], '只发过先前那一条');
+  app.click($('.refresh-ask .refresh-cancel'));
+});
+
+test('「更新」在路上时又点了一次「更新」（小框一直开着）：还是原来那个小框，发成后照常收起，只发一条', async () => {
+  await openReview(RN);
+  const box = () => $('.refresh-ask textarea');
+  const posts = () => service.refreshPosts.filter((p) => p.review_id === RN.id);
+  const typed = '表 2 的单位统一一下';
+  app.click($('.refresh-req-btn'));
+  await until(box, '「更新」小框打开');
+  app.type(box(), typed);
+
+  const release = service.holdRefresh();
+  try {
+    dispatch($('.refresh-ask'), { type: 'submit', bubbles: true });
+    await until(() => posts().length === 1, '「更新」请求发到服务端');
+    app.click($('.refresh-req-btn'));
+    await app.sleep(20);
+    assert.equal(box()?.value, typed, '小框没被取消过，字还在');
+  } finally {
+    release();
+  }
+  await until(() => !box(), '发成后小框收起');
+  assert.deepEqual(posts(), [{ review_id: RN.id, note: typed }]);
 });

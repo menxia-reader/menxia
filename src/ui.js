@@ -194,6 +194,9 @@ function App() {
   // 不归它管（见 sendZongpi）。自己点「刷新看新版」留下来的卡还是原来那张，不换号。
   const cardNo = useRef(0);
   const [zongpiSeed, setZongpiSeed] = useState(null);   // 补发永久失败退回判框的那条 {id, text, answers}；放弃/发出即出库
+  // 本次会话里已经出库的退回项的 id。出库是异步的：在它落定之前就开始读 outbox 的那一次填回，读到的清单里还有它——
+  // 已经发成 / 放弃的那条不能再拿来开卡（见 restoreDead）。
+  const seedsGone = useRef(new Set());
   const [busy, setBusy] = useState(false);
   const [float, setFloat] = useState(null);      // pendingAnchor
   const [commits, setCommits] = useState([]);    // rev 序列 v1..vN（vN=head）
@@ -258,6 +261,9 @@ function App() {
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：本折最新一条 refresh 请求 + live（本次会话亲眼看着变的）
   const [refreshReq, setRefreshReq] = useState(null);  // { rid, request_id, status, result_revision_no, error（仅折主有）, error_category, note, live } | null
   const [refreshAsk, setRefreshAsk] = useState(false); // 「要更新什么」小框开着没
+  // 小框每开一次、取消一次、换折收掉一次，都换一个号（同判框的 cardNo）：一条「更新」发成回来时只收发出它的那一个小框，
+  // 这期间取消了又打开的是另一个，它和里面新写的说明原样留着（见 sendRefresh）。
+  const refreshAskNo = useRef(0);
   const [refreshBusy, setRefreshBusy] = useState(false); // 「更新」请求在路上：这期间确认钮按不动，同一条不发两遍
   // 这折有新版、但读者正在写，所以先没切：{ rid, pr（清单里的新版那一项）} | null。见轮询那段与 switchToNewRev
   const [newRev, setNewRev] = useState(null);
@@ -282,7 +288,7 @@ function App() {
   const archived = Boolean(cur?.pr?.merged_at || cur?.pr?.closed_at);
   const canAnnotate = onHead && !archived && !readThrough; // 旧版 / 归档 / 通读一律只读（通读拼全书，行号跨章会撞）
   const happyUrl = parseHappySession(cur?.pr?.body);   // 呈折的那次奏对（agent 埋在 PR body 里）
-  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf, refreshAsk, refreshBusy };
+  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf, refreshAsk, refreshBusy, zongpiSeed };
   // 「同时加入书架」只对当前这折生效：换折复位为关，免得上一折的勾悄悄带到下一折
   useEffect(() => { setAlsoShelf(false); }, [cur?.pr.number]);
   // P0 导航栈：清单 → 折 这一步进历史（手机档），popstate 回清单原位。见下方「地址栏」那段。
@@ -324,7 +330,7 @@ function App() {
   // 补发被拒（4xx）的判退回这折的判框：判文本 + 答题原样填回，提示原因，让他改一下再判
   const restoreDead = useCallback(async (prNumber) => {
     if (DEMO || prNumber == null) return;
-    const it = deadItemFor((await listOutbox()).filter(outboxMine), prNumber);
+    const it = deadItemFor((await listOutbox()).filter((x) => outboxMine(x) && !seedsGone.current.has(x.id)), prNumber);
     // 判框已开着（他正在写别的 / 已填回过）就不动，免得冲掉手上的字
     if (!it || R.current.cur?.pr.number !== prNumber || R.current.zongpi) return;
     cardNo.current += 1;
@@ -575,7 +581,7 @@ function App() {
     // 拍板条数在药丸上常显，「有事要你决定」仍在余光里；桌面照旧按拍板点默认摊开。
     setBodyOpen(hasDecisions(pr.body) && !isPhone());
     setCur({ pr, files: null, docs: null });
-    if (!keep) setRefreshAsk(false);
+    if (!keep) { refreshAskNo.current += 1; setRefreshAsk(false); }
     setNewRev(null);        // 开了哪一折都是开到它的最新版，「有新版、等他切」到此为止
     setAnchorFail((f) => (f && f.prNumber === pr.number ? f : null));
     setDiff(null);
@@ -1488,6 +1494,7 @@ function App() {
     const s = zongpiSeed;
     if (!s) return;
     if (cardToo) setZongpiSeed(null);
+    seedsGone.current.add(s.id);
     removeOutbox(s.id).then(refreshOutboxN);
   }
 
@@ -1505,8 +1512,13 @@ function App() {
     if (!c || R.current.busy) return;
     // 一次发送回来时只收发出它的那一张卡：眼前还是这一折，而且这期间卡没被收过、重开过（cardNo 没变）。
     // 不然眼前那张是另一张，它和里面的字原样留着。判 / 画可 / 关 同一条规矩。
+    // 发出它的卡装的是退回的那条时多认一种：这期间卡换过号（离开这折又回来、收了又开），但眼前这张装的还是**同一条**——
+    // 那条发成就算送达，带着它的原文重开的卡一并收起，不留一张能把同一条再发一遍的卡。
+    // 装着另一条退回的判的卡、别的折上的卡，照旧不归它管。
     const no = cardNo.current;
-    const sameCard = () => cardNo.current === no && R.current.cur?.pr.number === c.pr.number;
+    const seedId = zongpiSeed?.id;
+    const sameCard = () => R.current.cur?.pr.number === c.pr.number
+      && (cardNo.current === no || Boolean(seedId && R.current.zongpiSeed?.id === seedId));
     // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里。
     // 发成了才收卡；没发成卡留着，字和作答都在——和「判」同一条规矩。
     if (verdictMode === 'approve' || verdictMode === 'reject') {
@@ -1607,15 +1619,21 @@ function App() {
       return { ...r, rid, live: Boolean(live || keep) };
     });
   }
+  // 「更新」小框的开 / 取消。已经开着时再点一次「更新」不算重开：小框和里面的字没动过，还是原来那一个。
+  function askRefresh(open) {
+    if (R.current.refreshAsk !== open) refreshAskNo.current += 1;
+    setRefreshAsk(open);
+  }
   async function sendRefresh(note) {
     const c = R.current.cur;
     if (!c || !can('requestRefresh') || R.current.refreshBusy) return;
     setMoreOpen(false);
     setRefreshBusy(true);
+    const no = refreshAskNo.current;
     try {
       const r = await api.requestRefresh(c.pr.number, note);
-      // 发成了才收小框（而且眼前还是这一折）；没发成小框留着，写的说明还在
-      if (R.current.cur?.pr.number === c.pr.number) setRefreshAsk(false);
+      // 发成了才收小框，而且只收发出它的那一个（眼前还是这一折、这期间小框没被取消过重开过）；没发成小框留着，写的说明还在
+      if (refreshAskNo.current === no && R.current.cur?.pr.number === c.pr.number) setRefreshAsk(false);
       adoptRefresh(c.pr.number, r, true);
     } catch (err) {
       say(S.refreshReq.sendFailed(err.message));
@@ -2173,7 +2191,7 @@ function App() {
         onStale=${can('requestRefresh') ? (pr) => {
           setDash(false); setMem(false);
           if (R.current.cur?.pr.number !== pr.number) openPR(pr);
-          setMoreOpen(false); setRefreshAsk(true);
+          setMoreOpen(false); askRefresh(true);
         } : null} />
       <main>
         <${Topbar} cur=${cur} archived=${archived} onHead=${onHead} busy=${busy}
@@ -2201,11 +2219,11 @@ function App() {
           onShelfToggle=${can('markShelved') && can('markDone') ? toggleShelf : null}
           onRefreshReq=${can('requestRefresh') && cur && cur.pr.svc?.status !== 'withdrawn'
             && !(cur.pr.svc?.is_decider === false && cur.pr.svc?.is_owner === false)
-            ? () => { setMoreOpen(false); setRefreshAsk(true); } : null}
+            ? () => { setMoreOpen(false); askRefresh(true); } : null}
           refreshReq=${refreshReq && refreshReq.rid === cur?.pr.number ? refreshReq : null}
           refreshAsk=${refreshAsk} refreshBusy=${refreshBusy}
           viewedNo=${Number((/@(\d+)$/.exec(viewed || headSha || '') || [])[1]) || null}
-          onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => setRefreshAsk(false)}
+          onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => askRefresh(false)}
           onRefreshReload=${heldRev ? switchToNewRev : reloadForRefresh}
           newRev=${heldRev ? { no: heldRev.pr.svc?.revision_no ?? null } : null} onNewRev=${switchToNewRev}
           refreshOwner=${cur?.pr.svc?.is_owner === true}
