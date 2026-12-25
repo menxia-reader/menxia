@@ -254,6 +254,8 @@ function App() {
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：本折最新一条 refresh 请求 + live（本次会话亲眼看着变的）
   const [refreshReq, setRefreshReq] = useState(null);  // { rid, request_id, status, result_revision_no, error（仅折主有）, error_category, note, live } | null
   const [refreshAsk, setRefreshAsk] = useState(false); // 「要更新什么」小框开着没
+  // 这折有新版、但读者正在写，所以先没切：{ rid, pr（清单里的新版那一项）} | null。见轮询那段与 switchToNewRev
+  const [newRev, setNewRev] = useState(null);
   // 锚点 400（docs/ANCHOR-FAIL-UX.md）：{ prNumber, draftId, n, quote } | null——标出那条草稿，问「改成整折评论再呈 / 取消」
   const [anchorFail, setAnchorFail] = useState(null);
   // 版本对比（docs/DIFF-STALE-TOAST.md）：{a, b} | null。URL ?diff=a..b 只在开机时认一次（深链开折之后套上）
@@ -275,7 +277,7 @@ function App() {
   const archived = Boolean(cur?.pr?.merged_at || cur?.pr?.closed_at);
   const canAnnotate = onHead && !archived && !readThrough; // 旧版 / 归档 / 通读一律只读（通读拼全书，行号跨章会撞）
   const happyUrl = parseHappySession(cur?.pr?.body);   // 呈折的那次奏对（agent 埋在 PR body 里）
-  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf };
+  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf, refreshAsk };
   // 「同时加入书架」只对当前这折生效：换折复位为关，免得上一折的勾悄悄带到下一折
   useEffect(() => { setAlsoShelf(false); }, [cur?.pr.number]);
   // P0 导航栈：清单 → 折 这一步进历史（手机档），popstate 回清单原位。见下方「地址栏」那段。
@@ -382,6 +384,8 @@ function App() {
   // 增量刷新：60s 轮询 + 回到前台时查一次。门下服务走 GET /events?since=（M3c）；
   // GitHub 走带 If-None-Match 的「最近更新一折」探针，没变 304 不耗主配额（bughunt P2-5，github.pollEvents）。
   // 有本折的新版本 → 重开到 head 并提示；只有新评论/判 → 重拉批注串；别的折动了 → 刷清单。
+  // 例外：读者正在写（判框 / 涂归编辑 / 「更新」小框开着）时不重开——一重开，没发出去的字就没了。
+  // 只记下「有新版」、挂提示，等他自己点「刷新看新版」（switchToNewRev）。
   const pollRef = useRef(null);
   useEffect(() => {
     if (!can('pollEvents')) return undefined;
@@ -399,8 +403,17 @@ function App() {
         }
         const fresh = (list || []).find((p) => p.number === c.pr.number);
         if (fresh && fresh.head?.sha !== c.pr.head?.sha) {
-          openPR(fresh);
-          setTimeout(() => say(S.backend.newRevision(fresh.svc?.revision_no ?? '?')), 0);
+          const now = R.current;   // 上面等过网络，写没写要看此刻
+          // editing 可能是个过期的号（那条草稿已呈出 / 在别的篇上）：只认眼前真开着编辑框的
+          const editorOpen = now.editing && now.drafts.some((d) => d.id === now.editing && d.path === now.docPath);
+          if (now.zongpi || editorOpen || now.refreshAsk) {
+            // cur 不动：这时发出去的判 / 画可带的仍是他读的那一版，服务端照旧按版本校验
+            setNewRev({ rid: fresh.number, pr: fresh });
+            if (now.cur?.pr.number === fresh.number) setTimeout(() => say(S.backend.newRevisionHeld(fresh.svc?.revision_no)), 0);
+          } else {
+            openPR(fresh);
+            setTimeout(() => say(S.backend.newRevision(fresh.svc?.revision_no ?? '?')), 0);
+          }
         } else {
           loadComments(c.pr.number);
         }
@@ -518,16 +531,21 @@ function App() {
     }
   }
 
-  function openPR(pr) {
+  // keepWriting：读者自己点「刷新看新版」切到**同一折**的新版时用——他正在写的不收：
+  // 判框（里面的字、答题、用途）和「更新」小框原样留着。别的开折一律照旧收掉。
+  function openPR(pr, { keepWriting = false } = {}) {
+    const keep = keepWriting && R.current.cur?.pr.number === pr.number;
     if (!R.current.cur) histRef.current.listY = window.scrollY; // 从清单进折：记下清单滚到哪，回来还原
     setMoreOpen(false);
     setNotice('');
     setNextUp(null);      // 换折了，上一折的落地条就不该再挂着
     setFloat(null);
     editElsewhere(null);  // 换折前收掉空草稿：它存进的是**上一折**的 localStorage，回来还会堵在那儿
-    setZongpi(false);
-    setVerdictMode(null); // 判框的用途（画可 / 关）只对刚才那折、那一次打开有效：换折即作废，不指望每个开卡的入口都记得复位
-    setZongpiSeed(null);
+    if (!keep) {
+      setZongpi(false);
+      setVerdictMode(null); // 判框的用途（画可 / 关）只对刚才那折、那一次打开有效：换折即作废，不指望每个开卡的入口都记得复位
+      setZongpiSeed(null);
+    }
     setDocErr(null);
     setDocPath(null);
     setDocTick(0);
@@ -545,7 +563,8 @@ function App() {
     // 拍板条数在药丸上常显，「有事要你决定」仍在余光里；桌面照旧按拍板点默认摊开。
     setBodyOpen(hasDecisions(pr.body) && !isPhone());
     setCur({ pr, files: null, docs: null });
-    setRefreshAsk(false);
+    if (!keep) setRefreshAsk(false);
+    setNewRev(null);        // 开了哪一折都是开到它的最新版，「有新版、等他切」到此为止
     setAnchorFail((f) => (f && f.prNumber === pr.number ? f : null));
     setDiff(null);
     // 同一折重开（事件刷新切到新版）保留 live，换折清空；详情回来再按 svc.refresh 补
@@ -1582,6 +1601,20 @@ function App() {
     openPR(fresh || c.pr);
   }
 
+  // 「有新版」条 / 提示上的「刷新看新版」：他自己点了才切，而且正在写的不丢——
+  // 编辑中的涂归先存成草稿（它写于旧版，呈出时照旧按旧版草稿处理）；判框与「更新」小框原样留着（openPR 的 keepWriting）。
+  const heldRev = newRev && cur && newRev.rid === cur.pr.number ? newRev : null;
+  function switchToNewRev() {
+    const c = R.current.cur;
+    if (!newRev || !c || c.pr.number !== newRev.rid) return;
+    const ed = R.current.editing;
+    const ta = ed ? document.querySelector(`#margin-col .anno-card[data-draft-id="${CSS.escape(ed)}"] textarea`) : null;
+    if (ta) saveDraft(ed, ta.value);
+    openPR(newRev.pr, { keepWriting: true });
+    const no = newRev.pr.svc?.revision_no ?? '?';
+    setTimeout(() => say(S.backend.newRevision(no)), 0);
+  }
+
   // ── 版本对比（docs/DIFF-STALE-TOAST.md）：只门下服务（有 listRevisions）且 ≥2 版时可用 ──
   const diffable = (c) => Boolean(c && can('listRevisions') && (c.pr.svc?.revision_no ?? 0) >= 2);
   function openDiff(a, b) {
@@ -2138,7 +2171,8 @@ function App() {
           refreshAsk=${refreshAsk}
           viewedNo=${Number((/@(\d+)$/.exec(viewed || headSha || '') || [])[1]) || null}
           onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => setRefreshAsk(false)}
-          onRefreshReload=${reloadForRefresh}
+          onRefreshReload=${heldRev ? switchToNewRev : reloadForRefresh}
+          newRev=${heldRev ? { no: heldRev.pr.svc?.revision_no ?? null } : null} onNewRev=${switchToNewRev}
           refreshOwner=${cur?.pr.svc?.is_owner === true}
           onRefreshRetry=${cur?.pr.svc?.is_owner === true ? () => sendRefresh(refreshReq?.note || '') : null}
           onRefreshDismiss=${() => setRefreshReq(null)}

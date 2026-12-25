@@ -147,9 +147,12 @@ class Element extends Node {
   // 和真的表单控件一样：disabled 是活属性，禁用的控件不理 click()
   get disabled() { return this._attrs.has('disabled'); }
   set disabled(v) { if (v) this._attrs.set('disabled', ''); else this._attrs.delete('disabled'); }
-  // 输入框的 value 是「当前内容」，与 value 属性各管各的（不受控的 textarea 靠它留住打的字）
-  get value() { return this._value ?? this.getAttribute('value') ?? ''; }
+  // 输入框的 value 是「当前内容」，与 value 属性各管各的（不受控的 textarea 靠它留住打的字）；
+  // 没人动过时显示 defaultValue（preact 的 defaultValue=… 就落在这儿）
+  get value() { return this._value ?? this._default ?? this.getAttribute('value') ?? ''; }
   set value(v) { this._value = String(v ?? ''); }
+  get defaultValue() { return this._default ?? ''; }
+  set defaultValue(v) { this._default = String(v ?? ''); }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); if (v !== '' && v != null) this.appendChild(new Text(v)); }
   set innerHTML(html) {                                  // 够解析 markdown-it 的输出，别的不保证
@@ -251,11 +254,14 @@ export function review(id, title, { questions = [] } = {}) {
     is_decider: true, is_owner: true, read_state: { state: 'read' }, summary: '一句话。', questions,
     current_revision: revision(1), revisions: [revision(1)], refresh: null };
 }
+/** 一条已经存下、还没呈的涂归草稿（写在第 1 版的第一段上）。 */
+export const draft = (reviewId, id, note) => ({ id, path: DOC_PATH, ref: `${reviewId}@1`, blockLine: 3, line: 3, offset: 0,
+  quote: '第一段正文。', quoteRaw: '第一段正文。', prefix: '', suffix: '', note, ts: 1 });
 /** 一道必答的单选题。 */
 export const question = (id, prompt) => ({ id, prompt, kind: 'single_choice', required: true, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
 
 function fakeService(reviews) {
-  const s = { reviews, decisions: [], events: [], cursor: 0 };
+  const s = { reviews, decisions: [], events: [], contentHits: [] };   // contentHits：取过哪一折哪一版的正文
   const res = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: String(status), headers: { get: () => null },
     json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), blob: async () => body });
   const notFound = () => res(404, { error: { code: 'not_found' } });
@@ -269,15 +275,15 @@ function fakeService(reviews) {
   };
   s.fetch = async (input, init = {}) => {
     const url = String(typeof input === 'string' ? input : input.url);
-    if (!url.startsWith('https://menxia.cc/api/v1')) return res(200, '');      // 开机时探新版等同源请求：给空内容
-    const u = new URL(url); const p = u.pathname.replace('/api/v1', ''); const method = init.method || 'GET'; let m;
+    const u = new URL(url, location.href);
+    if (!u.pathname.startsWith('/api/v1/')) return res(200, '');               // 开机时探新版等同源请求：给空内容
+    const p = u.pathname.replace('/api/v1', ''); const method = init.method || 'GET'; let m;
     if (p === '/reviews') {
       const want = (u.searchParams.get('status') || '').split(',');
       return res(200, { items: s.reviews.filter((r) => want.includes(r.status)).map(({ questions, current_revision, revisions, summary, ...r }) => r) });
     }
     if (p === '/events') {
       const from = Number((u.searchParams.get('since') || 'c0').slice(1));
-      s.cursor = s.events.length;
       return res(200, { items: s.events.slice(from), next_cursor: `c${s.events.length}`, has_more: false });
     }
     if (p === '/me') return res(200, { allowed: true, is_admin: false });
@@ -296,7 +302,7 @@ function fakeService(reviews) {
     }
     if (/\/comments$/.test(p) || /\/refresh-requests$/.test(p)) return res(200, { items: [] });
     if (/\/read-state$/.test(p)) return res(200, method === 'GET' ? { state: 'read' } : {});
-    if (/\/content\//.test(p)) return res(200, DOC);
+    if ((m = /^\/reviews\/(rv_\w+)\/revisions\/(\d+)\/content\//.exec(p))) { s.contentHits.push({ id: m[1], no: Number(m[2]) }); return res(200, DOC); }
     if ((m = /^\/reviews\/(rv_\w+)$/.exec(p))) { const r = s.reviews.find((x) => x.id === m[1]); return r ? res(200, r) : notFound(); }
     return notFound();
   };
@@ -310,8 +316,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 以「门下服务数据源、已登录」的状态开一次 App。width ≤ 900 即手机档（底栏那一套按钮是手机档用的）。
  * 返回读者能做的几个动作 + 假服务的账本。
  */
-export async function bootApp({ width = 390, reviews }) {
+export async function bootApp({ width = 390, reviews, drafts = {} }) {
   installPage({ width });
+  // drafts：{ 折号: [草稿…] }，开机前就在本机存着的涂归草稿
+  for (const [id, items] of Object.entries(drafts)) localStorage.setItem(`zhupi.drafts.${id}`, JSON.stringify({ items }));
   const service = fakeService(reviews);
   globalThis.fetch = service.fetch;
   localStorage.setItem('menxia.backend', 'service');
@@ -356,6 +364,10 @@ export async function bootApp({ width = 390, reviews }) {
       return { verdict, header: c.querySelector('.anno-src')?.textContent || '', sendLabel: c.querySelector('.anno-save')?.textContent || '',
         note: c.querySelector('textarea')?.value ?? '' };
     },
+    /** 浮在正文上方的那条临时提示的字（没有就是空串）。 */
+    notice: () => $('.notice-layer .notice')?.textContent || '',
+    /** 这一折本机存着的涂归草稿。 */
+    savedDrafts: (id) => JSON.parse(localStorage.getItem(`zhupi.drafts.${id}`) || '{}').items || [],
     /** 手机底栏上的某颗按钮（按字找）。 */
     barButton: (text) => $$('.mobile-bar .mobile-bar-btn').find((b) => b.textContent.trim() === text),
     /** 左栏清单里的某一折。 */

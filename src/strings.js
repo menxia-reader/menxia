@@ -89,6 +89,9 @@ export const S = deepFreeze({
     loggedOut: '已登出门下。',
     loginFailed: (msg) => `登录门下失败：${msg}`,
     newRevision: (n) => `这折有新版本（v${n}），已切到最新版。`,
+    // 读者正在写（判框 / 涂归编辑 / 「更新」小框开着）时来了新版：不替他换页，由他自己点「刷新看新版」
+    newRevisionHeld: (n) => `这折有新版本${n ? `（v${n}）` : ''}。你正在写，先不切过去——写了一半的字都还在。`,
+    newRevisionWaiting: (n) => `这折有新版本${n ? `（v${n}）` : ''}，你现在看的还是原来那一版。`,
     eventsRefreshed: (n) => `门下有 ${n} 条新动态，清单已刷新。`,
   },
 

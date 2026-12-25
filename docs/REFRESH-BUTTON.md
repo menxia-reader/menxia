@@ -34,6 +34,9 @@ store.js 转发这两个函数；GitHub driver 没有 → `has('requestRefresh')
 - **不新增轮询**：状态随现有事件刷新（`pollEvents` 那一轮）走——本折收到 `refresh.requested` / `refresh.updated`
   就 `latestRefresh` 一次。done 时同一轮还会有 `revision.created`，原逻辑已经会把当前折切到新 head 并提示。
   同一折重开时保留 live（换折清空），所以切到新版后条子仍在。
+  例外：读者正在写（判框 / 涂归编辑 / 「更新」小框开着）时这一轮**不切**——一切，没发出去的字就没了。
+  只挂「有新版」提示（题签下一条 + 临时提示里一颗钮），等他自己点「刷新看新版」；这样切过去，正在写的原样留着
+  （判框连同里面的字不收，编辑中的涂归先存成草稿）。没切之前发出去的判 / 画可带的仍是他读的那一版，版本校验照旧。
 - 重复点：按钮在 queued/running 时禁用；即便两台设备同时点，服务端幂等回同一条。
 
 ## 失败条按 `is_owner` 分两种显示（menxia-service D-33）
