@@ -242,13 +242,22 @@ const ZONGPIS = [
   { id: 204, user: { login: 'agent-bot' }, created_at: new Date(Date.now() - 28e5).toISOString(), body: changelog('v3', '补齐数据来源') },
 ];
 
+// 冒烟 / 演示参数的唯一入口：这些参数只在 demo=1 下生效。ui.js 每次开页都会 import 本文件，
+// 不带 demo=1 时下面各支必须全是死的（不排定时器、不碰存储、不换 confirm / fetch）。
+// 新加的冒烟支一律经 demoParam 取参数，别自己读地址栏（test/demo-gate.test.js 逐个参数钉着）。
+const demoParam = (() => {
+  const qs = new URLSearchParams(location.search);
+  const on = qs.get('demo') === '1';
+  return (k) => (on ? qs.get(k) : null);
+})();
+
 // ?demo=1&svc=1：换成「门下服务」driver + 内存版假服务端（demo-service.js）。要在 ui 的 boot 之前装好，
 // 模块求值期就装：ui.js import demo.js 在前、render 在后。
-const SVC = new URLSearchParams(location.search).get('svc') === '1';
+const SVC = demoParam('svc') === '1';
 if (SVC) installServiceFake({ DOC, DOC_OLD });
 
-// ?fail=401|403：让列表接口抛出 ApiError 形状，测消费层的分流（401 才清 token）
-const FAIL = new URLSearchParams(location.search).get('fail');
+// ?demo=1&fail=401|403：让列表接口抛出 ApiError 形状，测消费层的分流（401 才清 token）
+const FAIL = demoParam('fail');
 const failErr = () => Object.assign(new Error(`${FAIL} demo failure`), {
   status: +FAIL, tokenDead: FAIL === '401', rateLimited: FAIL === '403',
 });
@@ -340,7 +349,7 @@ if (FAIL) {
 // ?demo=1&deep=1：验直达进场——URL 带 ?pr=998（归档折）应直接开到它并切到已画可栏
 // ?demo=1&deep=miss&pr=9999：验折号找不到时**真的出提示**——pendingNotice 曾经只写不读
 // （声明了、赋值了、全文件没有第三处），深链失败一路静默。UI 胶水没测试就是会这样烂掉。
-const DEEP = new URLSearchParams(location.search).get('deep');
+const DEEP = demoParam('deep');
 if (DEEP === '1' || DEEP === 'miss') {
   setTimeout(() => {
     let pass = 0, fail = 0;
@@ -367,7 +376,7 @@ if (DEEP === '1' || DEEP === 'miss') {
 //                        └→「‹ 全部折子」→ 清单页 → 点卡 → 回阅读页
 // 头一版把「量清单」写在最前面，量到的其实是一个 display:none 的 aside，`0 ≤ 0` 恒真，
 // 八条全绿而版式根本没修好——顺序错了，断言本身再严也没用。
-const MOBILE = new URLSearchParams(location.search).get('mobile');
+const MOBILE = demoParam('mobile');
 if (MOBILE === '1') {
   setTimeout(async () => {
     let pass = 0, fail = 0;
@@ -1325,7 +1334,7 @@ async function runSmoke(docEl) {
     `opts=${document.querySelectorAll('.rev-opt').length}`);
 
   // &norev=1：停在 head 态供截图
-  if (new URLSearchParams(location.search).get('norev') === '1') {
+  if (demoParam('norev') === '1') {
     console.log(`[smoke] RESULT pass=${pass} fail=${fail}`);
     return;
   }
@@ -1667,7 +1676,7 @@ async function runSmoke(docEl) {
 // ?demo=1&mm=1：mermaid 沙箱渲图（#188 M1）。单独一支而不并进主冒烟：渲染在跨进程的沙箱 iframe 里，
 // 它的真实耗时不推进 virtual-time，所以要放宽超时（ui.js 在 DEMO 下给 30s）并给足轮询。
 // 好图 → figure>img[blob:] 且行号锚不变；坏图 → 保留源码围栏 + 错误行；iframe 的 sandbox 恰为 allow-scripts。
-if (new URLSearchParams(location.search).get('mm') === '1') {
+if (demoParam('mm') === '1') {
   setTimeout(async () => {
     let pass = 0, fail = 0;
     const chk = (n, c, d = '') => { c ? pass++ : fail++; console.log(`[mm] ${c ? 'PASS' : 'FAIL'} ${n}${d ? ` — ${d}` : ''}`); };
@@ -1698,7 +1707,7 @@ if (new URLSearchParams(location.search).get('mm') === '1') {
   }, 1500);
 }
 
-const RAIL = new URLSearchParams(location.search).get('rail');
+const RAIL = demoParam('rail');
 if (RAIL === '1') {
   setTimeout(async () => {
     let pass = 0, fail = 0;
