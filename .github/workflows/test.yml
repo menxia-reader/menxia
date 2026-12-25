@@ -1,13 +1,14 @@
 # 全套测试。合并闸（merge-gate.yml）认这里跑出来的结果，说明见 docs/MERGE-GATE.md。
 # job 的 name 就是 scripts/gate/gate.config.json 里 requiredChecks 认的名字，改名要两边一起改。
-# `edited` 也触发：PR 改了「要合进哪个分支」时，测试要对着新的目标重跑。
+# `edited` 也触发：PR 改了「要合进哪个分支」时，测试要对着新的目标重跑。`ready_for_review` 也触发：草稿转正后要有一次测试跑完，
+# 闸门才会重判（merge-gate.yml 只听「测试跑完」和「PR 评论」）。
 name: test
 
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
 
 permissions:

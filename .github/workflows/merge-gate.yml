@@ -5,14 +5,14 @@
 # decide 因此也不给合并权限：contents 只读，开关写错了 GitHub 也不会让它合。
 #
 # 安全要点（改这个文件前先读）：
-# - decide 永远签出**主干**上的脚本来判，从不签出、不执行 PR 里的代码。pull_request_target / issue_comment /
-#   workflow_run 三种事件用的也都是主干上的这份 workflow 定义。所以 PR 改不了判自己的规则。
+# - decide 永远签出**主干**上的脚本来判，从不签出、不执行 PR 里的代码。issue_comment / workflow_run
+#   两种事件用的也都是主干上的这份 workflow 定义。所以 PR 改不了判自己的规则。
 # - 来自 PR 的内容（标题、评论正文）只在 node 里当数据读，不拼进 shell。传给脚本的只有数字和提交号。
+# - 不用 pull_request_target：GitHub 从 2026-12-02 起在公开仓库默认禁掉它，留着的话每次开 PR、推提交都会多一次
+#   「启动失败」和一封失败邮件。开 PR、推提交、改目标分支、转正都会让 test 重跑，跑完由 workflow_run 触发重判。
 name: merge-gate
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
   issue_comment:
     types: [created, edited, deleted]
   workflow_run:
@@ -28,7 +28,7 @@ jobs:
   decide:
     name: decide
     if: >-
-      github.event_name == 'pull_request_target' || github.event_name == 'workflow_run' ||
+      github.event_name == 'workflow_run' ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,7 +39,7 @@ jobs:
       checks: read           # 读测试结果
     concurrency:
       # 同一个 PR 的判定排队跑，不并发：免得慢的那次把旧结论盖在新结论上
-      group: merge-gate-${{ github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+      group: merge-gate-${{ github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -48,14 +48,10 @@ jobs:
           persist-credentials: false
       - env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          # PR 刚改了「要合进哪个分支」：这一刻手头的测试结果是对着旧目标跑的，先不判，等测试重跑完
-          BASE_CHANGED: ${{ github.event_name == 'pull_request_target' && github.event.action == 'edited' && github.event.changes.base != null }}
         run: |
-          if [ "$BASE_CHANGED" = "true" ]; then
-            node scripts/gate/gate.mjs decide --pr "$PR_NUMBER" --base-changed
-          elif [ -n "$PR_NUMBER" ]; then
+          if [ -n "$PR_NUMBER" ]; then
             node scripts/gate/gate.mjs decide --pr "$PR_NUMBER"
           else
             node scripts/gate/gate.mjs decide --sha "$HEAD_SHA"
