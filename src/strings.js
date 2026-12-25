@@ -89,6 +89,8 @@ export const S = deepFreeze({
     loggedOut: '已登出门下。',
     loginFailed: (msg) => `登录门下失败：${msg}`,
     newRevision: (n) => `这折有新版本（v${n}），已切到最新版。`,
+    // 接在 newRevision 后面：画可 / 关的答题卡开着时切到新版，卡留着但回到「判」。verdict＝切之前卡的用途（approve / reject）
+    cardNowJudge: (verdict) => { const name = verdict === 'reject' ? '关' : '画可'; return `这张答题卡现在是「判」：要${name}这一版，请再按一次「${name}」。`; },
     // 读者正在写（判框 / 涂归编辑 / 「更新」小框开着）时来了新版：不替他换页，由他自己点「刷新看新版」
     newRevisionHeld: (n) => `这折有新版本${n ? `（v${n}）` : ''}。你正在写，先不切过去——写了一半的字都还在。`,
     newRevisionWaiting: (n) => `这折有新版本${n ? `（v${n}）` : ''}，你现在看的还是原来那一版。`,

@@ -6,6 +6,9 @@
 //   - 新版把题换了：新版里已经没有的选项不算作答，这题要重新答。
 //   - 画可 / 关没发成（比如这折已经出了新版，被服务端拦下）：卡不收，字和作答原样留着；发成了才收卡。
 //   - 「更新」小框同理：没发成不收、说明还在；发成了才收。
+//   - 一次发送回来时，只收发出它的那一张卡：这期间在别的折上、或在同一折上收了又开的卡是另一张，
+//     它和里面的字原样留着。判 / 画可 / 关 同一条规矩。
+//   - 发送在路上时，卡上的发送钮（和「更新」小框的确认钮）按不动，同一件事不会发两遍。
 //
 // 整个 App 真跑起来测（test/app-harness.mjs）：点按钮、打字，看假服务收到的请求。
 import { test } from 'node:test';
@@ -20,6 +23,14 @@ const R3 = R(3, '画可被拦下的那一折');
 const R4 = R(4, '关被拦下的那一折');
 const R5 = R(5, '新版换了题的那一折');
 const R6 = R(6, '写更新说明的那一折');
+const R7 = R(7, '判还在路上的那一折');
+const R8 = R(8, '接着去写判的另一折');
+const R9 = R(9, '判在路上、判框收了又开的那一折');
+const RB = R('B', '画可在路上、判框收了又开的那一折');
+const RC = R('C', '判在路上再按发送的那一折');
+const RD = R('D', '画可在路上再按发送的那一折');
+const RE = R('E', '关在路上再按发送的那一折');
+const RF = R('F', '更新在路上再按确认的那一折');
 const optional = (q) => ({ ...q, required: false });
 const app = await bootApp({
   width: 1440,
@@ -27,12 +38,15 @@ const app = await bootApp({
     ...[R1, R2, R3, R4].map((r) => review(r.id, r.title, { questions: [question('q1', '选 A 还是 B？')] })),
     review(R5.id, R5.title, { questions: [question('q1', '保留还是删除？'), optional(question('q2', '顺手改标题吗？'))] }),
     review(R6.id, R6.title),
+    ...[R7, R8, R9, RC, RF].map((r) => review(r.id, r.title)),
+    ...[RB, RD, RE].map((r) => review(r.id, r.title, { questions: [question('q1', '选 A 还是 B？')] })),
   ],
 });
 const { $, $$, until, service } = app;
 const sendButton = () => $$('.zongpi-card .anno-save').pop();
 const approveButton = () => $('.btn-qinci');
 const rejectButton = () => $('.reject-btn');
+const judgeButton = () => $$('.actions .btn-ghost').find((b) => b.textContent.trim() === '判');
 const noteBox = () => $('.zongpi-card textarea');
 const option = (qid, oid) => $$(`.zongpi-card .decision-q[data-qid="${qid}"] .decision-opt input`).find((i) => i.value === oid);
 const answersOnCard = () => app.cardQuestions().map(({ id, chosen }) => ({ id, chosen }));
@@ -72,6 +86,7 @@ test('画可的答题卡开着时切到新版：不替他把新版画可——�
   try {
     app.click(switchButton());
     await until(() => /已切到最新版/.test(app.notice()), '切到新版');
+    assert.match(app.notice(), /现在是「判」.*再按一次「画可」/, '提示里应说明：卡现在是判，画可要在新版上再按一次');
     const card = app.card();
     assert.equal(card?.verdict, 'request_changes', '切到新版后卡不该还停在「画可」上：新版他还没按过画可');
     assert.equal(card.sendLabel, '呈判');
@@ -196,4 +211,141 @@ test('「更新」没发成：小框不收，写的说明还在；发成了才�
   await until(() => service.refreshPosts.length > 0, '「更新」请求发到服务端');
   await until(() => !box(), '发成后小框收起');
   assert.deepEqual(service.refreshPosts, [{ review_id: R6.id, note: typed }]);
+});
+
+// ── 发送在路上时 ──
+const recordedFor = ({ id }) => service.decisions.filter((d) => d.review_id === id);
+/** 打开「判」的判框，写几句。 */
+const writeJudge = async (note) => {
+  app.click(judgeButton());
+  await until(() => app.card()?.verdict === 'request_changes', '判框打开');
+  app.type(noteBox(), note);
+};
+/** 把判框收起再打开（题签上的「判」按两次），在新开的这张卡里写字。 */
+const reopenCardAndType = async (text) => {
+  app.click(judgeButton());
+  await until(() => !app.card(), '判框收起');
+  app.click(judgeButton());
+  await until(() => app.card(), '判框再打开');
+  app.type(noteBox(), text);
+};
+
+test('判还在路上时去另一折写判：先前那条发成后，另一折的卡不收，写的字都在', async () => {
+  await openReview(R7);
+  const sent = '第三节的结论我不同意';
+  const typing = '这一折的图 2 标错了';
+  await writeJudge(sent);
+  const release = service.holdDecisions();              // 回信还在路上
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(R7).length === 1, '判发到服务端');
+    app.click(app.listItem(R8.title));
+    await until(() => app.openId() === R8.id && $('#doc [data-line]'), '打开另一折');
+    await writeJudge(typing);
+  } finally {
+    release();
+  }
+  await until(() => /判已呈/.test(app.notice()), '先前那条判发成并提示');
+  assert.deepEqual(recordedFor(R7).map((d) => [d.verdict, d.note]), [['request_changes', sent]], '先前那条判应落库');
+  assert.equal(app.openId(), R8.id);
+  assert.equal(app.card()?.note, typing, '另一折上正在写的卡不该被收，字应留着');
+  assert.deepEqual(postsFor(R8), [], '另一折上没人按过发送');
+});
+
+test('判还在路上时把判框收了又开、接着写：先前那条发成后，新开的卡不收，写的字都在', async () => {
+  await openReview(R9);
+  const sent = '先按这版改';
+  const typing = '补一句：附录也要更新';
+  await writeJudge(sent);
+  const release = service.holdDecisions();
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(R9).length === 1, '判发到服务端');
+    await reopenCardAndType(typing);
+  } finally {
+    release();
+  }
+  await until(() => /判已呈/.test(app.notice()), '先前那条判发成并提示');
+  assert.equal(app.card()?.note, typing, '新开的卡不该被收，字应留着');
+  assert.equal(app.card().verdict, 'request_changes');
+
+  app.click(sendButton());                              // 新开的这张卡照常能发
+  await until(() => recordedFor(R9).length === 2, '第二条判落库');
+  await until(() => !app.card(), '发成后这张卡收起');
+  assert.deepEqual(recordedFor(R9).map((d) => d.note), [sent, typing]);
+});
+
+test('画可还在路上时把判框收了又开、接着写：画可发成后，新开的卡不收，写的字都在', async () => {
+  await openReview(RB);
+  const note = '可以，就按这版';
+  const typing = '另外提醒一句：下次附上数据来源';
+  await fillCard(approveButton, 'approve', { note });
+  const release = service.holdDecisions();
+  try {
+    app.click(sendButton());
+    await until(() => postsFor(RB).length === 1, '画可发到服务端');
+    await reopenCardAndType(typing);
+    assert.equal(app.card().verdict, 'request_changes', '用「判」重新打开的卡是判');
+  } finally {
+    release();
+  }
+  await until(() => statusOf(RB) === 'approved', '画可落库');
+  await until(() => /已画可/.test(app.notice()), '画可发成并提示');
+  assert.equal(app.card()?.note, typing, '新开的卡不该被收，字应留着');
+  assert.equal(app.card().verdict, 'request_changes');
+  assert.deepEqual(postsFor(RB).map((p) => p.verdict), ['approve'], '只发过那一次画可');
+});
+
+test('发送在路上时，卡上的发送钮按不动，再按不会发第二遍（判 / 画可 / 关）', async () => {
+  const cases = [
+    [RC, 'request_changes', () => writeJudge('先别动第二节')],
+    [RD, 'approve', () => fillCard(approveButton, 'approve', { note: '可以' })],
+    [RE, 'reject', () => fillCard(rejectButton, 'reject', { choose: ['q1', 'b'], note: '不做了' })],
+  ];
+  for (const [r, verdict, open] of cases) {
+    await openReview(r);
+    await open();
+    assert.equal(sendButton().disabled, false, `${verdict}：没在发的时候发送钮可按`);
+    const release = service.holdDecisions();
+    try {
+      app.click(sendButton());
+      await until(() => postsFor(r).length === 1, `${verdict} 发到服务端`);
+      await app.sleep(20);
+      assert.equal(sendButton()?.disabled, true, `${verdict}：发送在路上时发送钮应按不动`);
+      app.click(sendButton());
+      await app.sleep(50);
+      assert.equal(postsFor(r).length, 1, `${verdict}：在路上时再按，不该发第二遍`);
+    } finally {
+      release();
+    }
+    await until(() => !app.card(), `${verdict} 发成后卡收起`);
+    assert.deepEqual(postsFor(r).map((p) => p.verdict), [verdict]);
+  }
+});
+
+test('「更新」在路上时，小框的确认钮按不动，再确认不会发第二遍', async () => {
+  await openReview(RF);
+  app.click($('.refresh-req-btn'));
+  const box = () => $('.refresh-ask textarea');
+  await until(box, '「更新」小框打开');
+  const typed = '汇率换成这周的';
+  app.type(box(), typed);
+  const submit = () => dispatch($('.refresh-ask'), { type: 'submit', bubbles: true });
+  const posts = () => service.refreshPosts.filter((p) => p.review_id === RF.id);
+  assert.equal($('.refresh-ok').disabled, false, '没在发的时候确认钮可按');
+
+  const release = service.holdRefresh();
+  try {
+    submit();
+    await until(() => posts().length === 1, '「更新」请求发到服务端');
+    await app.sleep(20);
+    assert.equal($('.refresh-ok')?.disabled, true, '请求在路上时确认钮应按不动');
+    submit();
+    await app.sleep(50);
+    assert.equal(posts().length, 1, '在路上时再确认，不该发第二遍');
+  } finally {
+    release();
+  }
+  await until(() => !box(), '发成后小框收起');
+  assert.deepEqual(posts(), [{ review_id: RF.id, note: typed }]);
 });

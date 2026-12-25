@@ -200,7 +200,8 @@ export function ZongpiCard({ busy, onSend, onClose, questions = [], verdict = 'r
       ${noteErr && html`<div class="decision-err decision-note-err" role="alert">${noteErr}</div>`}
       <div class="anno-row">
         <button class="anno-ghost" onMouseDown=${(e) => e.preventDefault()} onClick=${onClose}>${S.action.discard}</button>
-        <button class="anno-save" onMouseDown=${(e) => e.preventDefault()} onClick=${send}>${busy ? S.action.sending : sendLabel}</button>
+        ${/* 发送在路上时按不动：同一条不发两遍（判 / 画可 / 关 都一样） */ ''}
+        <button class="anno-save" disabled=${Boolean(busy)} onMouseDown=${(e) => e.preventDefault()} onClick=${send}>${busy ? S.action.sending : sendLabel}</button>
       </div>
     </div>`;
 }

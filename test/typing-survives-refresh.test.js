@@ -65,6 +65,8 @@ test('正在写判时这折出了新版：页面不换、字还在；没切之�
   app.click(switchButton());
   await until(() => fetchedRevisions(R1.id).includes(2), '切到新版，取 v2 的正文');
   await until(() => !$('.new-rev-bar') && !$('.notice-new-rev'), '切过去后「有新版」提示收掉');
+  await until(() => /已切到最新版/.test(app.notice()), '提示已切到最新版');
+  assert.doesNotMatch(app.notice(), /再按一次/, '判的卡切过去还是判，提示里不用多说「再按一次」');
   assert.equal(app.card()?.note, typed, '他自己切版时，判框里的字也该留着');
   app.click(sendButton());
   await until(() => service.decisions.length === 1, '判发到服务端');

@@ -595,7 +595,9 @@ export async function runSvcSmoke(docEl) {
   if (rta) rta.value = '价格再核一遍';
   ask?.querySelector('.refresh-ok')?.click();
   const rq = await waitFor(() => state.refreshes[0]);
-  chk('svc-refresh-posted', rq?.status === 'queued' && rq?.note === '价格再核一遍' && !document.querySelector('.refresh-ask'), JSON.stringify(rq));
+  // 小框在请求发成之后才收：等它收掉，不在请求刚到的那一刻看
+  chk('svc-refresh-posted', rq?.status === 'queued' && rq?.note === '价格再核一遍'
+    && Boolean(await waitFor(() => !document.querySelector('.refresh-ask'))), JSON.stringify(rq));
   chk('svc-refresh-bar-queued', Boolean(await waitFor(() => /排队中/.test(document.querySelector('.refresh-bar.refresh-queued')?.textContent || ''))),
     document.querySelector('.refresh-bar')?.textContent);
   chk('svc-refresh-btn-disabled-pending', Boolean(document.querySelector('.refresh-req-btn[disabled]')));

@@ -279,6 +279,10 @@ function fakeService(reviews) {
   /** 把「取这折详情」的请求先压住不回（网慢）：返回的函数一调就放行。 */
   let detailGate = null;
   s.holdDetail = () => { let open; detailGate = new Promise((r) => { open = r; }); return () => { detailGate = null; open(); }; };
+  /** 同样压住「决定」/「更新」请求的回信：请求照常到（decisionPosts / refreshPosts 里看得到），回信等放行才回。 */
+  let decisionGate = null; let refreshGate = null;
+  s.holdDecisions = () => { let open; decisionGate = new Promise((r) => { open = r; }); return () => { decisionGate = null; open(); }; };
+  s.holdRefresh = () => { let open; refreshGate = new Promise((r) => { open = r; }); return () => { refreshGate = null; open(); }; };
   // 和真服务一样校验作答（menxia-service createDecision）：必答没答、选了这题没有的选项、答了这折没有的题……一律 400
   const answersProblem = (questions, answers) => {
     for (const q of questions) {
@@ -315,6 +319,7 @@ function fakeService(reviews) {
       const r = s.reviews.find((x) => x.id === m[1]);
       const body = JSON.parse(init.body);
       s.decisionPosts.push({ review_id: m[1], ...body });
+      if (decisionGate) await decisionGate;
       // 和真服务一样：决定必须落在当前版本上，否则 409 stale_revision
       if (body.revision_no !== r.current_revision_no) {
         return res(409, { error: { code: 'stale_revision', message: 'stale', details: { current_revision_no: r.current_revision_no } } });
@@ -330,6 +335,7 @@ function fakeService(reviews) {
       if (s.down.has('refresh')) throw new TypeError('Failed to fetch');
       const body = JSON.parse(init.body || '{}');
       s.refreshPosts.push({ review_id: m[1], ...body });
+      if (refreshGate) await refreshGate;
       const req = { request_id: `rr_${s.refreshPosts.length}`, status: 'queued', note: body.note ?? null, created_at: stamp(), updated_at: stamp() };
       s.reviews.find((x) => x.id === m[1]).refresh = req;
       return res(201, req);
