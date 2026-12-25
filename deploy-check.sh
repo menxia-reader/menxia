@@ -33,6 +33,8 @@ TIMEOUT="${TIMEOUT:-600}"
 
 SHA="${1:-$(git rev-parse origin/main 2>/dev/null)}"
 [ -n "$SHA" ] || { echo "✖ 取不到 sha（先 git fetch，或直接传一个）"; exit 1; }
+# 本地没有这个提交的话，下面比不出「这次改了哪些文件」，会当成「没动前端」放过去
+git cat-file -e "$SHA^{commit}" 2>/dev/null || { echo "✖ 本地没有提交 ${SHA:0:7}（先 git fetch origin main）"; exit 1; }
 SHORT="${SHA:0:7}"
 
 # 挂了先问 GitHub 自己有没有事。2026-08-06 那次我是人肉查了半天才发现是官方事故
@@ -116,7 +118,7 @@ fi
 
 bad=0
 for f in "${changed[@]}"; do
-  [ -f "$f" ] || continue                      # 本次删掉的文件，跳过
+  git cat-file -e "$SHA:$f" 2>/dev/null || continue   # 本次删掉的文件，跳过（看提交里有没有，不看工作树）
   want="$(git show "$SHA:$f" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   got="$(curl -fsSL "$SITE/$f?cachebust=$$-$RANDOM" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   if [ "$want" = "$got" ]; then
