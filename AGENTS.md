@@ -20,7 +20,9 @@ node --test scripts/gate/gate.selftest.mjs   # 合并闸自测
 2. 让一个没参与编写的独立评审 agent 评，改完「必须改」。
 3. 对着最终提交贴评审回执（`node scripts/gate/gate.mjs receipt review …` 生成）。回执后再推提交，回执作废。
 4. 状态 `merge-gate` 变成 `success` 后自己合并（带 `sha`，自己写合并说明）。**这里机器不替你合**，和另外几个仓库不一样。
-5. 跑 `./deploy-check.sh`，看到「真上线了」才算完。
+5. 跑 `./deploy-check.sh`，以 0 退出才算完；没过先查是哪一种，别急着 revert（见 MERGE-GATE.md「怎么合并」）。
+
+**外来 PR（不是自己人开的）绿了也不要合**，由仓库主人定。只改文档的外来 PR 没人评审过也会是绿的。
 
 **状态没绿不要合，不要把代码直接推 `main`。** 现在还没有 GitHub 的硬锁，技术上推得进去，但会当场上线，并被事后核对抓到、开告警 issue。
 
@@ -29,7 +31,7 @@ node --test scripts/gate/gate.selftest.mjs   # 合并闸自测
 ## 规矩
 
 - **`scripts/gate/gate.mjs` 和 `gate.selftest.mjs` 是从 menxia-service 原样拷来的。** 要改判定逻辑先在那边改，评审合并后拷过来，不要在这里单独改。
-- **Markdown 里不要写两个连着的花括号，也不要写花括号加百分号。** Pages 用 Jekyll 构建，会当成模板语法，写错了整站停更。
+- **Markdown 里不要写两个连着的花括号，也不要写花括号加百分号。** Pages 用 Jekyll 构建，会当成模板语法，写错了整站停更。也不要提交符号链接。两样都有测试拦（`test/pages-safe.test.js`）。
 - **这是公开仓库**：不要写进任何令牌、私人信息或私有仓库里的内容。也不要给它接自己的机器跑 Actions，陌生人的 PR 会在上面跑代码。
 - 用词守 `.githooks/pre-push` 的旧词闸门（启用：`git config core.hooksPath .githooks`）。
 - 面向读者的文档成对：`X.md`（英文）+ `X.zh-CN.md`。这一页和 `docs/` 下的设计说明是写给干活的 agent 的，只有中文。

@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# PR 上只留最新一次；main 上每次都跑完
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit:
     name: 单元（纯逻辑）

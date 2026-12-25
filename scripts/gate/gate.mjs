@@ -158,8 +158,12 @@ export function evaluateChecks(checkRuns, required) {
   }
   const failed = [];
   const waiting = [];
+  // 只认最新一轮（一次 workflow 运行 = 一个 check suite）。带 needs 的检查要等前面的 job 跑完才出现，
+  // 这中间旧一轮的绿还挂在同一个提交上，不能拿来顶替
+  const ours = (checkRuns ?? []).filter((r) => required.includes(r.name) && r.app?.slug === "github-actions");
+  const round = Math.max(0, ...ours.map((r) => r.check_suite?.id ?? 0));
   for (const name of required) {
-    const runs = (checkRuns ?? []).filter((r) => r.name === name && r.app?.slug === "github-actions");
+    const runs = ours.filter((r) => r.name === name && (r.check_suite?.id ?? 0) === round);
     if (runs.length === 0) {
       waiting.push(name);
       continue;

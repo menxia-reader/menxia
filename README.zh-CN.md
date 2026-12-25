@@ -201,7 +201,7 @@ test/run.sh browser    # DOM 单元 + 免 token 端到端冒烟，跑在真 Chro
 没有测试框架、没有 `npm install`、没有配置文件。单元层用 `node --test`；DOM 与端到端层跑在
 headless Chrome 里，失败非零退出。
 
-**改动走 PR，过合并闸**（[docs/MERGE-GATE.md](docs/MERGE-GATE.md)）：全套测试和独立评审回执都对着当前提交、
+**改动走 PR，过合并闸**（[docs/MERGE-GATE.md](docs/MERGE-GATE.md)）：全套测试和独立评审回执（只改文档的不用评审）都对着当前提交、
 都通过，状态 `merge-gate` 才变绿；变绿后手动合并（合并就是上线），再跑 `./deploy-check.sh`。
 
 这个仓还没有 branch protection，直接 push 进 main 仍然推得进去，而且 Pages 与测试**并行**跑：光靠 CI，
