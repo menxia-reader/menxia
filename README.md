@@ -196,10 +196,14 @@ No test framework, no `npm install`, no config file. Unit tests use `node --test
 and end-to-end layers run in headless Chrome and fail the build on a non-zero exit. CI runs
 both on every push ([workflow](.github/workflows/test.yml)).
 
-**The gate is a pre-push hook; CI is the second opinion.** This is a single-person repo with no
-branch protection — a push lands on `main` and Pages deploys it *in parallel* with the test run,
-so CI alone would always report a bad commit after it was already live. So the real gate runs
-before the push:
+**Changes go through a PR and the merge gate** ([docs/MERGE-GATE.md](docs/MERGE-GATE.md), Chinese):
+the full suite plus an independent review receipt, both for the exact head commit, turn the
+`merge-gate` status green. Only then is it merged — by hand, because merging *is* deploying —
+followed by `./deploy-check.sh`.
+
+There is no branch protection yet, so a direct push to `main` still works, and Pages deploys it
+*in parallel* with the test run: CI would report a bad commit after it was already live. A
+pre-push hook covers that path:
 
 ```bash
 git config core.hooksPath .githooks   # once per clone

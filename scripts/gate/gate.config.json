@@ -1,0 +1,13 @@
+{
+  "requiredChecks": [
+    "单元（纯逻辑）",
+    "浏览器（DOM 单元 + 端到端冒烟）",
+    "gate-selftest"
+  ],
+  "testsWorkflow": "test.yml",
+  "autoMerge": false,
+  "trustedLogins": [
+    "charliezong18"
+  ],
+  "auditBaseline": "0ec7db8d112a3a3a11d65ebed467879dae8b5ebb"
+}

@@ -1,0 +1,30 @@
+# 合并闸的每日核对：把主干最新的 100 个提交再核对一遍（往回看到装闸门时的那个提交为止），
+# 兜住推主干那一刻没核对成的情况（提交说明里带跳过 CI 的标记、核对脚本当时出错等）。说明见 docs/MERGE-GATE.md。
+#
+# 为什么单独一个文件：和 merge-gate.yml 分开，其中一个被改坏或被停用，不会把另一个一起带走。
+# （公开仓库闲置 60 天，GitHub 会停用带定时任务的整个 workflow 文件。）
+name: merge-gate-daily
+
+on:
+  schedule:
+    # UTC 14:17，洛杉矶早上六七点
+    - cron: '17 14 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  audit-daily:
+    name: audit-daily
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/gate/gate.mjs audit --recent 100
