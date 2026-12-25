@@ -526,6 +526,7 @@ function App() {
     setFloat(null);
     editElsewhere(null);  // 换折前收掉空草稿：它存进的是**上一折**的 localStorage，回来还会堵在那儿
     setZongpi(false);
+    setVerdictMode(null); // 判框的用途（画可 / 关）只对刚才那折、那一次打开有效：换折即作废，不指望每个开卡的入口都记得复位
     setZongpiSeed(null);
     setDocErr(null);
     setDocPath(null);
@@ -1458,6 +1459,14 @@ function App() {
     removeOutbox(s.id).then(refreshOutboxN);
   }
 
+  // 「判」按钮：题签行和手机底栏各有一颗，走同一个函数——开 / 收判框，用途一律回到「判」。
+  // 画可 / 关 的用途只由它们自己的按钮（qinci / rejectFolder）在当前这折置起。
+  // 两处各写各的就会有一处漏掉复位（底栏漏过）：卡带着上一次的用途打开，呈出去的就不是他按的那一种。
+  function toggleZongpi() {
+    setVerdictMode(null);
+    setZongpi((z) => !z);
+  }
+
   async function sendZongpi(text, answers = []) {
     const c = R.current.cur;
     const v = text.trim();
@@ -2117,7 +2126,7 @@ function App() {
           onUpdate=${() => { setUpdating(true); say(S.stale.updating); hardUpdate([...BUILD_FILES, ...VENDOR_FILES]); }}
           onReadStep=${(i) => { const c = clampStep(i); setReadStepState(c); setReadStep(c); }}
           onRefresh=${() => { setCur(null); setDocPath(null); loadPRs(); }}
-          onCopyRef=${copyRef} onCarry=${carryOut} onZongpi=${() => { setVerdictMode(null); setZongpi((z) => !z); }}
+          onCopyRef=${copyRef} onCarry=${carryOut} onZongpi=${toggleZongpi}
           onReject=${can('rejectPR') ? rejectFolder : null} onShelve=${can('markShelved') ? shelveFolder : null}
           onSubmit=${submitAll} onQinci=${qinci}
           alsoShelf=${alsoShelf} onAlsoShelf=${can('markShelved') ? setAlsoShelf : null}
@@ -2273,7 +2282,7 @@ function App() {
           <button class="mobile-bar-btn mobile-bar-back" title=${S.mobileBar.backTitle}
             onClick=${onNavBtn}>${S.mobileBar.back}</button>
           <button class="mobile-bar-btn" title=${archived ? S.action.zongpiArchivedTitle : ''}
-            onClick=${() => setZongpi((z) => !z)}>${S.action.zongpi}</button>
+            onClick=${toggleZongpi}>${S.action.zongpi}</button>
           ${drafts.length > 0 && html`
             <button class="mobile-bar-btn mobile-bar-submit" disabled=${busy || !onHead}
               title=${onHead ? '' : S.action.submitOldRevTitle} onClick=${submitAll}>
