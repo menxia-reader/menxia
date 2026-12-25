@@ -136,7 +136,7 @@ git fetch origin main && ./deploy-check.sh
 `build` 检查的几种情况：
 
 - `failure`：构建真的跑了、报错了。查这次改的内容，或开 revert 的 PR。
-- `cancelled`，或一直排队：没拿到机器，或被后来的推送顶掉。重新触发构建。
+- `cancelled`，或一直排队：先 `git fetch origin main` 看是不是后面又有人推了，是就核对最新的那个提交；不是就是没拿到机器，重新触发构建。
 - `success`，但 `deploy` 没成功：重新触发构建。还在跑就再等等。
 - 根本没有这个检查：构建没触发。重新触发构建。
 - 超时信息里说的最新构建是比你更新的提交：后面又有人合了。`git fetch origin main` 后不带参数再跑一次。

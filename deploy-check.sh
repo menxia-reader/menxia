@@ -103,7 +103,7 @@ echo "✔ 构建 built（${SHORT}）"
 #    只比这次**真改过**的文件——拿没变的文件比 md5 相同，证明不了部署过。
 #    用 while read 而不是 mapfile：macOS 自带的是 bash 3.2，`mapfile` 是 bash 4+ 才有的，
 #    在他机器上直接 "command not found" 然后一路 unbound variable（2026-08-06 实测栽过）。
-base="$(git rev-parse "$SHA^" 2>/dev/null || echo '')"
+base="$(git rev-parse -q --verify "$SHA^" 2>/dev/null || true)"   # 看不到上一个提交（浅克隆）就留空，下面全比
 changed=()
 while IFS= read -r line; do
   [ -n "$line" ] && changed+=("$line")
