@@ -31,7 +31,7 @@ node --test scripts/gate/gate.selftest.mjs   # 合并闸自测
 ## 规矩
 
 - **`scripts/gate/gate.mjs` 和 `gate.selftest.mjs` 是从 menxia-service 原样拷来的。** 要改判定逻辑先在那边改，评审合并后拷过来，不要在这里单独改。
-- **Markdown 里不要写两个连着的花括号，也不要写花括号加百分号。** Pages 用 Jekyll 构建，会当成模板语法，写错了整站停更。也不要提交符号链接。两样都有测试拦（`test/pages-safe.test.js`）。
+- **Markdown 里不要写两个连着的花括号，也不要写花括号加百分号。** Pages 用 Jekyll 构建，会当成模板语法，写错了整站停更。也不要提交符号链接。网页文件第一行也不要是 `---`。都有测试拦（`test/pages-safe.test.js`）。
 - **这是公开仓库**：不要写进任何令牌、私人信息或私有仓库里的内容。也不要给它接自己的机器跑 Actions，陌生人的 PR 会在上面跑代码。
 - 用词守 `.githooks/pre-push` 的旧词闸门（启用：`git config core.hooksPath .githooks`）。
 - 面向读者的文档成对：`X.md`（英文）+ `X.zh-CN.md`。这一页和 `docs/` 下的设计说明是写给干活的 agent 的，只有中文。

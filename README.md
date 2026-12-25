@@ -198,8 +198,8 @@ both on every push ([workflow](.github/workflows/test.yml)).
 
 **Changes go through a PR and the merge gate** ([docs/MERGE-GATE.md](docs/MERGE-GATE.md), Chinese):
 the full suite plus an independent review receipt (docs-only changes skip the review), both for
-the exact head commit, turn the `merge-gate` status green. Only then is it merged — by hand, because merging *is* deploying —
-followed by `./deploy-check.sh`.
+the exact head commit, turn the `merge-gate` status green. Only then is it merged, by hand,
+because merging *is* deploying, followed by `./deploy-check.sh`.
 
 There is no branch protection yet, so a direct push to `main` still works, and Pages deploys it
 *in parallel* with the test run: CI would report a bad commit after it was already live. A
