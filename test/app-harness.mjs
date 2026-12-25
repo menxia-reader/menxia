@@ -261,17 +261,40 @@ export const draft = (reviewId, id, note) => ({ id, path: DOC_PATH, ref: `${revi
 export const question = (id, prompt) => ({ id, prompt, kind: 'single_choice', required: true, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
 
 function fakeService(reviews) {
-  const s = { reviews, decisions: [], events: [], contentHits: [] };   // contentHits：取过哪一折哪一版的正文
+  // decisions：落了库的决定；decisionPosts：发来过的每一个决定请求（被拦下的也记）；contentHits：取过哪一折哪一版的正文；
+  // refreshPosts：发来过的「更新」请求。down：往里放 'detail' / 'refresh'，这一类请求就当断网（fetch 直接 reject）。
+  const s = { reviews, decisions: [], decisionPosts: [], events: [], contentHits: [], refreshPosts: [], down: new Set() };
   const res = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: String(status), headers: { get: () => null },
     json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), blob: async () => body });
   const notFound = () => res(404, { error: { code: 'not_found' } });
-  /** agent 给这折推了一版新的（和真服务一样记一条事件，下一轮轮询才看得到）。 */
-  s.pushRevision = (id) => {
+  /** agent 给这折推了一版新的（和真服务一样记一条事件，下一轮轮询才看得到）。questions 给了＝同时把这折的题换掉。 */
+  s.pushRevision = (id, { questions } = {}) => {
     const r = s.reviews.find((x) => x.id === id);
     const no = r.current_revision_no + 1;
     r.current_revision_no = no; r.current_revision = revision(no); r.revisions.push(revision(no)); r.updated_at = stamp();
+    if (questions) r.questions = questions;
     s.events.push({ review_id: id, type: 'revision.created' });
     return no;
+  };
+  /** 把「取这折详情」的请求先压住不回（网慢）：返回的函数一调就放行。 */
+  let detailGate = null;
+  s.holdDetail = () => { let open; detailGate = new Promise((r) => { open = r; }); return () => { detailGate = null; open(); }; };
+  // 和真服务一样校验作答（menxia-service createDecision）：必答没答、选了这题没有的选项、答了这折没有的题……一律 400
+  const answersProblem = (questions, answers) => {
+    for (const q of questions) {
+      const a = answers.find((x) => x.question_id === q.id);
+      const need = q.required ?? true;
+      if (need && !a) return `question ${q.id} requires an answer`;
+      if (a && q.kind === 'free_text' && (a.option_ids ?? []).length > 0) return `question ${q.id} is free_text and takes no option_ids`;
+      if (a && q.kind !== 'free_text') {
+        const ids = new Set((q.options ?? []).map((o) => o.id));
+        for (const oid of a.option_ids ?? []) if (!ids.has(oid)) return `unknown option ${oid} for question ${q.id}`;
+        if (need && (a.option_ids ?? []).length === 0) return `question ${q.id} requires option_ids`;
+        if (q.kind === 'single_choice' && (a.option_ids ?? []).length > 1) return `question ${q.id} is single_choice`;
+      }
+    }
+    for (const a of answers) if (!questions.some((q) => q.id === a.question_id)) return `unknown question ${a.question_id}`;
+    return null;
   };
   s.fetch = async (input, init = {}) => {
     const url = String(typeof input === 'string' ? input : input.url);
@@ -291,19 +314,34 @@ function fakeService(reviews) {
       if (method !== 'POST') return res(200, { items: [] });
       const r = s.reviews.find((x) => x.id === m[1]);
       const body = JSON.parse(init.body);
+      s.decisionPosts.push({ review_id: m[1], ...body });
       // 和真服务一样：决定必须落在当前版本上，否则 409 stale_revision
       if (body.revision_no !== r.current_revision_no) {
         return res(409, { error: { code: 'stale_revision', message: 'stale', details: { current_revision_no: r.current_revision_no } } });
       }
+      const problem = answersProblem(r.questions, body.answers ?? []);
+      if (problem) return res(400, { error: { code: 'invalid_argument', message: problem, retryable: false, retry_after_seconds: null, details: { field: 'answers' } } });
       s.decisions.push({ review_id: m[1], ...body });
       if (body.verdict === 'approve') r.status = 'approved';
       if (body.verdict === 'reject') r.status = 'rejected';
       return res(201, { id: `dec_${s.decisions.length}` });
     }
+    if ((m = /^\/reviews\/(rv_\w+)\/refresh-requests$/.exec(p)) && method === 'POST') {
+      if (s.down.has('refresh')) throw new TypeError('Failed to fetch');
+      const body = JSON.parse(init.body || '{}');
+      s.refreshPosts.push({ review_id: m[1], ...body });
+      const req = { request_id: `rr_${s.refreshPosts.length}`, status: 'queued', note: body.note ?? null, created_at: stamp(), updated_at: stamp() };
+      s.reviews.find((x) => x.id === m[1]).refresh = req;
+      return res(201, req);
+    }
     if (/\/comments$/.test(p) || /\/refresh-requests$/.test(p)) return res(200, { items: [] });
     if (/\/read-state$/.test(p)) return res(200, method === 'GET' ? { state: 'read' } : {});
     if ((m = /^\/reviews\/(rv_\w+)\/revisions\/(\d+)\/content\//.exec(p))) { s.contentHits.push({ id: m[1], no: Number(m[2]) }); return res(200, DOC); }
-    if ((m = /^\/reviews\/(rv_\w+)$/.exec(p))) { const r = s.reviews.find((x) => x.id === m[1]); return r ? res(200, r) : notFound(); }
+    if ((m = /^\/reviews\/(rv_\w+)$/.exec(p))) {
+      if (s.down.has('detail')) throw new TypeError('Failed to fetch');
+      if (detailGate) await detailGate;
+      const r = s.reviews.find((x) => x.id === m[1]); return r ? res(200, r) : notFound();
+    }
     return notFound();
   };
   return s;
@@ -364,6 +402,12 @@ export async function bootApp({ width = 390, reviews, drafts = {} }) {
       return { verdict, header: c.querySelector('.anno-src')?.textContent || '', sendLabel: c.querySelector('.anno-save')?.textContent || '',
         note: c.querySelector('textarea')?.value ?? '' };
     },
+    /** 判框里的题：[{ id, prompt, chosen: [勾着的选项 id…], flagged: 是否被标成「先回答」 }]；自由作答题的 chosen 恒空。 */
+    cardQuestions: () => $$('.zongpi-card .decision-q').map((fs) => ({
+      id: fs.getAttribute('data-qid'), prompt: fs.querySelector('legend')?.textContent || '',
+      chosen: fs.querySelectorAll('.decision-opt input').filter((i) => i.checked === true || i.hasAttribute('checked')).map((i) => i.value),
+      flagged: fs.classList.contains('decision-q-missing'),
+    })),
     /** 浮在正文上方的那条临时提示的字（没有就是空串）。 */
     notice: () => $('.notice-layer .notice')?.textContent || '',
     /** 这一折本机存着的涂归草稿。 */

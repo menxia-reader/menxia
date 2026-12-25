@@ -532,18 +532,23 @@ function App() {
   }
 
   // keepWriting：读者自己点「刷新看新版」切到**同一折**的新版时用——他正在写的不收：
-  // 判框（里面的字、答题、用途）和「更新」小框原样留着。别的开折一律照旧收掉。
+  // 判框（里面的字、答题）和「更新」小框原样留着。别的开折一律照旧收掉。
+  // 判框的用途不留：画可 / 关 只对他按下时读的那一版有效，新版上要再按一次。
   function openPR(pr, { keepWriting = false } = {}) {
     const keep = keepWriting && R.current.cur?.pr.number === pr.number;
+    // 题属于这一折，不属于某一版，而清单项不带题：详情回来之前（或取不到时）沿用眼前这折的题，
+    // 留着的判框才一直显示它们、必答照样拦。详情一到就以详情为准。
+    const heldQs = keep ? (R.current.cur.pr.svc?.questions || []) : [];
+    if (heldQs.length && !(pr.svc?.questions || []).length) pr = { ...pr, svc: { ...pr.svc, questions: heldQs } };
     if (!R.current.cur) histRef.current.listY = window.scrollY; // 从清单进折：记下清单滚到哪，回来还原
     setMoreOpen(false);
     setNotice('');
     setNextUp(null);      // 换折了，上一折的落地条就不该再挂着
     setFloat(null);
     editElsewhere(null);  // 换折前收掉空草稿：它存进的是**上一折**的 localStorage，回来还会堵在那儿
+    setVerdictMode(null);   // 判框的用途（画可 / 关）只对刚才那折、那一版、那一次打开有效：换折、换版即作废，不指望每个开卡的入口都记得复位
     if (!keep) {
       setZongpi(false);
-      setVerdictMode(null); // 判框的用途（画可 / 关）只对刚才那折、那一次打开有效：换折即作废，不指望每个开卡的入口都记得复位
       setZongpiSeed(null);
     }
     setDocErr(null);
@@ -1480,7 +1485,6 @@ function App() {
 
   // 「判」按钮：题签行和手机底栏各有一颗，走同一个函数——开 / 收判框，用途一律回到「判」。
   // 画可 / 关 的用途只由它们自己的按钮（qinci / rejectFolder）在当前这折置起。
-  // 两处各写各的就会有一处漏掉复位（底栏漏过）：卡带着上一次的用途打开，呈出去的就不是他按的那一种。
   function toggleZongpi() {
     setVerdictMode(null);
     setZongpi((z) => !z);
@@ -1490,9 +1494,13 @@ function App() {
     const c = R.current.cur;
     const v = text.trim();
     if (!c || R.current.busy) return;
-    // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里
-    if (verdictMode === 'approve') { setZongpi(false); setVerdictMode(null); return doApprove(c.pr, { answers, note: v }); }
-    if (verdictMode === 'reject') { setZongpi(false); setVerdictMode(null); return doReject(c.pr, { answers, note: v }); }
+    // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里。
+    // 发成了才收卡（而且眼前还是这一折）；没发成卡留着，字和作答都在——和「判」同一条规矩。
+    if (verdictMode === 'approve' || verdictMode === 'reject') {
+      const sent = await (verdictMode === 'approve' ? doApprove : doReject)(c.pr, { answers, note: v });
+      if (sent && R.current.cur?.pr.number === c.pr.number) { setZongpi(false); setVerdictMode(null); }
+      return;
+    }
     if (!v) return;
     setBusy(true);
     try {
@@ -1535,6 +1543,7 @@ function App() {
     await doApprove(pr);
   }
 
+  // 返回发没发成（true / false）：答题卡据此决定收不收
   async function doApprove(pr, { answers, note } = {}) {
     setBusy(true);
     try {
@@ -1566,8 +1575,10 @@ function App() {
       // loadPRs 开头会 setNotice('')，提示得压在它之后
       say(S.merge.done(pr.number) + (next ? '' : ` ${S.merge.queueEmpty}`)
         + (shelf.shelved ? ` ${S.decision.alsoShelfDone}` : shelf.shelfError ? ` ${S.decision.alsoShelfFailed(shelf.shelfError.message)}` : ''));
+      return true;
     } catch (err) {
       say(S.merge.failed(err.message, pr.draft, pr.number));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1586,9 +1597,12 @@ function App() {
   async function sendRefresh(note) {
     const c = R.current.cur;
     if (!c || !can('requestRefresh')) return;
-    setRefreshAsk(false); setMoreOpen(false);
+    setMoreOpen(false);
     try {
-      adoptRefresh(c.pr.number, await api.requestRefresh(c.pr.number, note), true);
+      const r = await api.requestRefresh(c.pr.number, note);
+      // 发成了才收小框（而且眼前还是这一折）；没发成小框留着，写的说明还在
+      if (R.current.cur?.pr.number === c.pr.number) setRefreshAsk(false);
+      adoptRefresh(c.pr.number, r, true);
     } catch (err) {
       say(S.refreshReq.sendFailed(err.message));
     }
@@ -1640,6 +1654,7 @@ function App() {
     if (!confirm(S.decision.rejectConfirm(c.pr.number, c.pr.title))) return;
     doReject(c.pr);
   }
+  // 与 doApprove 一样返回发没发成
   async function doReject(pr, { answers, note } = {}) {
     setBusy(true); setMoreOpen(false);
     try {
@@ -1648,8 +1663,10 @@ function App() {
       setCur((c) => (c && c.pr.number === pr.number ? { ...c, pr: { ...c.pr, closed_at: new Date().toISOString() } } : c));
       await loadPRs();
       say(S.decision.rejectDone(pr.number));
+      return true;
     } catch (err) {
       say(S.decision.rejectFailed(err.message));
+      return false;
     } finally {
       setBusy(false);
     }

@@ -106,7 +106,13 @@ export function ZongpiCard({ busy, onSend, onClose, questions = [], verdict = 'r
   // noteErr = 判（request_changes）判语为空——原先 ui.js 的 `if (!v) return` 一声不吭。
   const [qErr, setQErr] = useState(null);
   const [noteErr, setNoteErr] = useState('');
-  const ansOf = (q) => answers[q.id] || { option_ids: [], text: '' };
+  // 选择题只认这道题眼下还有的选项：题被换过（切到新版）之后，旧选项不算作答，也不会发出去
+  const ansOf = (q) => {
+    const a = answers[q.id] || { option_ids: [], text: '' };
+    if (q.kind === 'free_text') return a;
+    const ids = new Set((q.options || []).map((o) => o.id));
+    return a.option_ids.every((id) => ids.has(id)) ? a : { ...a, option_ids: a.option_ids.filter((id) => ids.has(id)) };
+  };
   const clearErrFor = (q) => setQErr((e) => (e && e.qid === q.id ? null : e));
   const toggle = (q, oid) => { clearErrFor(q); setAnswers((a) => {
     const cur = ansOf(q).option_ids;
