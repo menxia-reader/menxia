@@ -45,8 +45,10 @@ const RK = R('K', '更新在路上、小框取消了又开的那一折');
 const RL = R('L', '中途去看一眼的那一折');
 const RM = R('M', '退回的判发成时、正好回到的那一折');
 const RN = R('N', '更新在路上、又点了一次更新的那一折');
+const RP = R('P', '带着退回的判、改用这张卡画可的那一折');
+const RQ = R('Q', '带着退回的判、改用这张卡关的那一折');
 // 开机前就留在本机、先前没送达被退回的判：每折一条，原文各不相同
-const RETURNED = { [RG.id]: '第一节的口径要改', [RH.id]: '第二节的图要换', [RI.id]: '结论先别下', [RJ.id]: '附录的数字对不上', [RM.id]: '摘要太长' };
+const RETURNED = { [RG.id]: '第一节的口径要改', [RH.id]: '第二节的图要换', [RI.id]: '结论先别下', [RJ.id]: '附录的数字对不上', [RM.id]: '摘要太长', [RP.id]: '第三节的表要重排', [RQ.id]: '这一折的范围太大' };
 const optional = (q) => ({ ...q, required: false });
 const app = await bootApp({
   width: 1440,
@@ -57,6 +59,7 @@ const app = await bootApp({
     ...[R7, R8, R9, RC, RF].map((r) => review(r.id, r.title)),
     ...[RB, RD, RE].map((r) => review(r.id, r.title, { questions: [question('q1', '选 A 还是 B？')] })),
     ...[RG, RH, RI, RJ, RK, RL, RM, RN].map((r) => review(r.id, r.title)),
+    ...[RP, RQ].map((r) => review(r.id, r.title, { questions: [question('q1', '选 A 还是 B？')] })),
   ],
   outbox: Object.entries(RETURNED).map(([id, text]) => returnedRuling(id, `returned-${id.slice(-1)}`, text)),
 });
@@ -476,6 +479,29 @@ test('一条退回的判发成时，另一折上填回了另一条退回的判�
   await until(() => !app.card() && outboxFor(RJ).length === 0, '发成后卡收起、那条出库');
   assert.deepEqual(recordedFor(RJ).map((d) => d.note), [editing]);
   assert.deepEqual(recordedFor(RI).map((d) => d.note), [fixed]);
+});
+
+test('判框里填着退回的判时改用这张卡画可 / 关，发送在路上把判框收了又开、接着写：发成后新开的卡不收，写的字都在，退回的那条还在 outbox', async () => {
+  // 画可 / 关 发成不算把退回的那条判送达：它还在 outbox，带着它重开的卡是读者正在写的另一张卡，照「只收发出它的那张卡」办
+  const typing = '重开以后接着写的这几句';
+  for (const [r, button, verdict] of [[RP, approveButton, 'approve'], [RQ, rejectButton, 'reject']]) {
+    await openReview(r);
+    await until(() => app.card()?.note === RETURNED[r.id], `${verdict}：退回的判带着原文填回判框`);
+    await fillCard(button, verdict, { note: '就这样定' });
+    const release = service.holdDecisions();
+    try {
+      app.click(sendButton());
+      await until(() => postsFor(r).length === 1, `${verdict} 发到服务端`);
+      await reopenCardAndType(typing);
+    } finally {
+      release();
+    }
+    await until(() => recordedFor(r).length === 1, `${verdict} 落库`);
+    await app.sleep(50);
+    assert.equal(app.card()?.note, typing, `${verdict}：新开的卡不该被收，字应留着`);
+    assert.deepEqual(outboxFor(r), [RETURNED[r.id]], `${verdict}：退回的那条判没发过，应还在 outbox`);
+    assert.deepEqual(postsFor(r).map((p) => p.verdict), [verdict], `只发过那一次 ${verdict}`);
+  }
 });
 
 test('「更新」在路上时把小框取消了又打开、接着写：先前那条发成后，重开的小框不收，新写的说明还在', async () => {

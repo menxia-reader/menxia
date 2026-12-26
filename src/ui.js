@@ -1515,8 +1515,9 @@ function App() {
     // 发出它的卡装的是退回的那条时多认一种：这期间卡换过号（离开这折又回来、收了又开），但眼前这张装的还是**同一条**——
     // 那条发成就算送达，带着它的原文重开的卡一并收起，不留一张能把同一条再发一遍的卡。
     // 装着另一条退回的判的卡、别的折上的卡，照旧不归它管。
+    // 这一种只认「判」：画可 / 关 发成不算把退回的那条判送达（它还在 outbox），带着它重开的卡是另一张卡，不收。
     const no = cardNo.current;
-    const seedId = zongpiSeed?.id;
+    const seedId = verdictMode ? null : zongpiSeed?.id;
     const sameCard = () => R.current.cur?.pr.number === c.pr.number
       && (cardNo.current === no || Boolean(seedId && R.current.zongpiSeed?.id === seedId));
     // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里。
