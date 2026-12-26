@@ -10,11 +10,16 @@
   //   壳 → 主页：{ type: 'svg', id, svg }  |  { type: 'error', id, message }
   //   （height 消息 M1 不用：mermaid 结果以 <img> 回填，主页自己量高）
   // 本页以 sandbox="allow-scripts" 嵌入（opaque origin，无 PAT、无 localStorage）。
+  // 它只在这种嵌法下干活：不透明源的 origin 读出来是字符串 "null"。读出来是别的＝本页正以站点自己的源运行
+  // （被直接打开、或被没加 sandbox 的页面嵌入）——那不是它该在的地方，什么都不做：不初始化、不听消息。
+  // 在沙箱里也只应答嵌它的那一页（parent）。
   // vendor 脚本没加载上（CSP 拦了——如 fork 部署在别的域名、上面 script-src 没放行；或文件缺失）：
   // 照样挂监听、立刻回 error，主页马上显示源码+错误行，不必每张图干等 3s 超时（review M2）。
+  const boxed = globalThis.origin === 'null';
   const loaded = typeof mermaid !== 'undefined';
-  if (loaded) mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
-  addEventListener('message', async (e) => {
+  if (boxed && loaded) mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });
+  if (boxed) addEventListener('message', async (e) => {
+    if (e.source !== globalThis.parent) return;
     const m = e.data || {};
     if (m.type !== 'mermaid' || typeof m.src !== 'string') return;
     if (!loaded) { e.source.postMessage({ type: 'error', id: m.id, message: 'mermaid.min.js not loaded (sandbox CSP script-src / vendor missing)' }, '*'); return; }
