@@ -114,13 +114,22 @@ export function outboxBelongs(item, { backend, repo = '' }) {
   return true;
 }
 
-/** 判正文是否已经在服务端那串判里（GitHub 会话区原文 / 门下 decision 渲染成 `**判（改）** · vN\n…\n\n<note>`）。 */
+/**
+ * 判正文是否已经在服务端那串判里（GitHub 会话区原文 / 门下 decision 渲染成 `**判（改）** · vN\n…\n\n<note>`）。
+ * 只认**这一次**落地的：服务端那条的时间不早于「入队时间往前 LANDED_SLACK_MS」。往前留的这一段，是因为
+ * 请求可能先到了、响应丢了，之后才入队，再加两边时钟的出入。更早的同文旧判（上一版上写过一模一样的话）
+ * 不是这一条，不能拿它当已送达。哪一边没有可用的时间，就只比正文。
+ */
+export const LANDED_SLACK_MS = 10 * 60 * 1000;
 export function outboxLanded(item, comments) {
   const b = String(item?.body ?? '');
   if (!b) return false;
+  const queuedAt = Date.parse(item?.createdAt ?? '');
   return (comments || []).some((c) => {
     const cb = String(c?.body ?? '');
-    return cb === b || cb.endsWith(`\n\n${b}`);
+    if (cb !== b && !cb.endsWith(`\n\n${b}`)) return false;
+    const landedAt = Date.parse(c?.created_at ?? '');
+    return !Number.isFinite(queuedAt) || !Number.isFinite(landedAt) || landedAt >= queuedAt - LANDED_SLACK_MS;
   });
 }
 
@@ -234,11 +243,23 @@ export async function cachedFetch(key, fetcher) {
 
 // —— outbox 持久化 ——
 
+// 入队要等写它的事务**提交**（oncomplete）才算存下：请求成功之后，事务仍可能在提交时被中止（本机存不下了等）。
+// 请求出错 / 事务中止 → 回 false。调用方拿这个布尔决定说不说「已存入待发」、收不收判框——它不能是假的。
+// （别处的 reqToPromise 出错只回 undefined：那些是缓存和镜像，丢了不碍事；这里丢的是读者打的字。）
 export async function enqueue(item) {
   const db = await openDb();
   if (!db) return false;
-  try { await reqToPromise(tx(db, STORE_OUTBOX, 'readwrite').put(item)); return true; }
-  catch { return false; }
+  try {
+    await new Promise((resolve, reject) => {
+      const t = db.transaction(STORE_OUTBOX, 'readwrite');
+      const fail = () => reject(t.error || new Error('outbox write failed'));
+      t.oncomplete = () => resolve();
+      t.onabort = fail;
+      t.onerror = fail;
+      t.objectStore(STORE_OUTBOX).put(item).onerror = fail;
+    });
+    return true;
+  } catch { return false; }
 }
 
 export async function listOutbox() {

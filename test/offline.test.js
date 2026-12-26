@@ -157,6 +157,36 @@ test('P2-4 outbox 补发不重复：带幂等键；上次失败过（tries>0）�
   assert.deepEqual(keys, [it2.id], '没落地的照发，并带本地 id 作幂等键');
 });
 
+test('outbox 查重只认这一次落地的那条：更早写过的同文旧判不算数，这一条照发', async () => {
+  // 上一版上写过一模一样的话；这一条是之后断网时写在新版上的，试过一次没发出去
+  const it = { ...makeOutboxItem({ pr: 'rv_1', body: '还是不行，再改', backend: 'service', ref: 'rv_1@2' }), tries: 1 };
+  const earlier = new Date(Date.parse(it.createdAt) - 3 * 86400e3).toISOString();
+  const io = memIo([it]);
+  const sent = [];
+  const api = {
+    listIssueComments: async () => [{ body: '**判（改）** · v1\n\n还是不行，再改', created_at: earlier }],
+    createIssueComment: async (pr, body) => { sent.push({ pr, body }); },
+  };
+  const r = await flushOutbox(makeOutboxSender(api), { io });
+  assert.deepEqual(sent, [{ pr: 'rv_1', body: '还是不行，再改' }], '没发过的判不能因为和旧判同文就当成已送达');
+  assert.deepEqual(r, { sent: 1, failed: 0 });
+});
+
+test('outbox 查重：请求先到、响应丢了、之后才入队——落地时间略早于入队时间，仍算已送达，不发第二条', async () => {
+  const it = { ...makeOutboxItem({ pr: 'rv_1', body: '改开头', backend: 'service' }), tries: 1 };
+  const justBefore = new Date(Date.parse(it.createdAt) - 30e3).toISOString();
+  const after = new Date(Date.parse(it.createdAt) + 5e3).toISOString();
+  for (const at of [justBefore, after]) {
+    let creates = 0;
+    const api = {
+      listIssueComments: async () => [{ body: '**判（改）** · v2\n\n改开头', created_at: at }],
+      createIssueComment: async () => { creates += 1; },
+    };
+    await flushOutbox(makeOutboxSender(api), { io: memIo([it]) });
+    assert.equal(creates, 0, `落地于 ${at}：已送达的不该再发一条`);
+  }
+});
+
 test('flushOutbox：node 无 IDB → 空队列，sender 一次都不该被调（不误发）', async () => {
   let calls = 0;
   const r = await flushOutbox(async () => { calls += 1; });

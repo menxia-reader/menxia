@@ -251,32 +251,42 @@ function installIndexedDB(outboxItems) {
   const copy = (s) => [...s.rows.values()].map((v) => structuredClone(v));
   // read.gate：压住「读整张清单」的回信（库慢）。读到的是发请求那一刻的清单，之后才出库的项它照样带着，放行了才回。
   const read = { gate: null, waiting: 0 };
-  const request = (fn, gate = null) => {
+  // write.full：本机存不下了（配额满）——写请求出错、事务中止，库里什么都没多。
+  const write = { full: false };
+  // 和真库一样：请求回信之后，事务下一拍才提交（oncomplete）；请求出错则事务中止（onabort）。t＝这次请求所在的事务。
+  const request = (fn, gate = null, t = null) => {
     const r = {};
-    const answer = () => { try { r.result = fn(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } };
+    const answer = () => {
+      try { r.result = fn(); r.onsuccess?.(); setTimeout(() => t?.oncomplete?.(), 0); }
+      catch (e) { r.error = e; r.onerror?.(); if (t) { t.error = e; setTimeout(() => t.onabort?.(), 0); } }
+    };
     setTimeout(() => (gate ? gate.then(answer) : answer()), 0);
     return r;
   };
-  const handle = (s) => ({
-    put: (v) => request(() => { s.rows.set(v[s.keyPath], structuredClone(v)); return v[s.keyPath]; }),
-    get: (k) => request(() => structuredClone(s.rows.get(k))),
+  const handle = (s, t = null) => ({
+    put: (v) => request(() => {
+      if (write.full) throw new Error('QuotaExceededError');
+      s.rows.set(v[s.keyPath], structuredClone(v)); return v[s.keyPath];
+    }, null, t),
+    get: (k) => request(() => structuredClone(s.rows.get(k)), null, t),
     getAll: () => {
-      if (!read.gate) return request(() => copy(s));
+      if (!read.gate) return request(() => copy(s), null, t);
       const rows = copy(s); read.waiting += 1;
-      return request(() => { read.waiting -= 1; return rows; }, read.gate);
+      return request(() => { read.waiting -= 1; return rows; }, read.gate, t);
     },
-    delete: (k) => request(() => { s.rows.delete(k); }),
+    delete: (k) => request(() => { s.rows.delete(k); }, null, t),
   });
   const db = {
     objectStoreNames: { contains: (n) => stores.has(n) },
     createObjectStore: (n, { keyPath }) => { stores.set(n, { keyPath, rows: new Map() }); return handle(stores.get(n)); },
-    transaction: (n) => ({ objectStore: () => handle(stores.get(n)) }),
+    transaction: (n) => { const t = {}; t.objectStore = () => handle(stores.get(n), t); return t; },
   };
   globalThis.indexedDB = { open: () => { const r = {}; setTimeout(() => { r.result = db; r.onupgradeneeded?.(); r.onsuccess?.(); }, 0); return r; } };
   return {
     items: () => copy(stores.get('outbox')),
     holdReads: () => { let open; read.gate = new Promise((r) => { open = r; }); return () => { read.gate = null; open(); }; },
     readsWaiting: () => read.waiting,
+    setFull: (v) => { write.full = Boolean(v); },
   };
 }
 
@@ -297,6 +307,9 @@ export const draft = (reviewId, id, note) => ({ id, path: DOC_PATH, ref: `${revi
   quote: '第一段正文。', quoteRaw: '第一段正文。', prefix: '', suffix: '', note, ts: 1 });
 /** 一道必答的单选题。 */
 export const question = (id, prompt) => ({ id, prompt, kind: 'single_choice', required: true, options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] });
+/** 一条断网时写下、还在 outbox 里等着补发的判（没试过、没被拒）。 */
+export const queuedRuling = (reviewId, id, body) => ({ id, kind: 'issueComment', pr: reviewId, body, repo: '', backend: 'service', ref: `${reviewId}@1`,
+  answers: [], createdAt: stamp(), tries: 0 });
 /** 一条先前没送达、被退回的判（留在 outbox 里的那种）：打开这一折时，判框会带着它的原文重新打开。 */
 export const returnedRuling = (reviewId, id, body) => ({ id, kind: 'issueComment', pr: reviewId, body, repo: '', backend: 'service', ref: `${reviewId}@1`,
   answers: [], createdAt: stamp(), tries: 1, dead: { status: 400, message: '当时没被接受' } });
@@ -304,7 +317,7 @@ export const returnedRuling = (reviewId, id, body) => ({ id, kind: 'issueComment
 function fakeService(reviews) {
   // decisions：落了库的决定；decisionPosts：发来过的每一个决定请求（被拦下的也记）；contentHits：取过哪一折哪一版的正文；
   // refreshPosts：发来过的「更新」请求。batchPosts：呈上来的每一批涂归。
-  // down：往里放 'detail' / 'refresh' / 'comments' / 'decisions' / 'approved'，这一类请求就当断网（fetch 直接 reject）。
+  // down：往里放 'detail' / 'refresh' / 'comments' / 'decisions' / 'approved' / 'decide'（发决定），这一类请求就当断网（fetch 直接 reject）。
   const s = { reviews, decisions: [], decisionPosts: [], events: [], contentHits: [], refreshPosts: [], batchPosts: [], down: new Set() };
   const res = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: String(status), headers: { get: () => null },
     json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), blob: async () => body });
@@ -362,6 +375,7 @@ function fakeService(reviews) {
       if (method !== 'POST' && s.down.has('decisions')) throw new TypeError('Failed to fetch');
       if (method !== 'POST') return res(200, { items: [] });
       const r = s.reviews.find((x) => x.id === m[1]);
+      if (s.down.has('decide')) throw new TypeError('Failed to fetch');
       const body = JSON.parse(init.body);
       s.decisionPosts.push({ review_id: m[1], ...body });
       if (decisionGate) await decisionGate;
@@ -412,13 +426,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * 以「门下服务数据源、已登录」的状态开一次 App。width ≤ 900 即手机档（底栏那一套按钮是手机档用的）。
  * 返回读者能做的几个动作 + 假服务的账本。
  */
-export async function bootApp({ width = 390, reviews, drafts = {}, outbox = null }) {
+export async function bootApp({ width = 390, reviews, drafts = {}, outbox = null, down = [] }) {
   installPage({ width });
   // outbox：[returnedRuling(…)…]，开机前就留在本机 outbox 里的项；给了才有 IndexedDB
   const idb = outbox ? installIndexedDB(outbox) : null;
   // drafts：{ 折号: [草稿…] }，开机前就在本机存着的涂归草稿
   for (const [id, items] of Object.entries(drafts)) localStorage.setItem(`zhupi.drafts.${id}`, JSON.stringify({ items }));
   const service = fakeService(reviews);
+  for (const k of down) service.down.add(k);             // 开机那一刻就断着的那几类请求
   globalThis.fetch = service.fetch;
   localStorage.setItem('menxia.backend', 'service');
   localStorage.setItem('menxia.svc.auth', JSON.stringify({ access_token: 'test-access', refresh_token: 'test-refresh', expires_at: Date.now() + 86400e3 }));
@@ -475,6 +490,8 @@ export async function bootApp({ width = 390, reviews, drafts = {}, outbox = null
     /** 把「读 outbox 清单」的回信先压住（要开机时给过 outbox）：返回的函数一调就放行；outboxReadsWaiting() 是压着几个。 */
     holdOutboxReads: () => idb.holdReads(),
     outboxReadsWaiting: () => (idb ? idb.readsWaiting() : 0),
+    /** 本机存不下了（要开机时给过 outbox）：之后往 outbox 里写的都写不进。 */
+    setStorageFull: (v) => idb.setFull(v),
     /** 这一折本机存着的涂归草稿。 */
     savedDrafts: (id) => JSON.parse(localStorage.getItem(`zhupi.drafts.${id}`) || '{}').items || [],
     /** 手机底栏上的某颗按钮（按字找）。 */

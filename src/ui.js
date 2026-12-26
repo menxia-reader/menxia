@@ -353,14 +353,26 @@ function App() {
     setZongpi(true);
     setTimeout(() => setNotice(S.offline.dead(it.dead.message)), 0);   // 熬过 openPR 的 setNotice('')
   }, []);
-  const flushOut = useCallback(async () => {
-    // 逐条把待发判发出去；成功即出队。sender 抛错的留队可重试，4xx 永久失败标 dead（见 offline.flushOutbox）。
-    // sender 带 answers（P1-3）、幂等键 + 失败过先查重（P2-4）。
-    await flushOutbox(makeOutboxSender(gh), { accept: outboxMine });
-    await refreshOutboxN();
-    // 刚 flush 完，若当前正看着那折，重拉一次让新判显示。
-    const c = R.current.cur;
-    if (c) { loadComments(c.pr.number); restoreDead(c.pr.number); }
+  // 同一时刻只跑一轮补发：两轮并着跑，会各自读到同一条、各发一遍。
+  // 一轮还在跑时又来一次（联网事件、回到前台）：不另起一轮，记一笔，等这一轮完了接着再跑一轮——
+  // 这一轮可能已经试过那一条、正在收尾，后来的那次不能就这么没了。
+  const flushing = useRef(null);
+  const flushAgain = useRef(false);
+  const flushOut = useCallback(() => {
+    if (flushing.current) { flushAgain.current = true; return flushing.current; }
+    flushing.current = (async () => {
+      do {
+        flushAgain.current = false;
+        // 逐条把待发判发出去；成功即出队。sender 抛错的留队可重试，4xx 永久失败标 dead（见 offline.flushOutbox）。
+        // sender 带 answers（P1-3）、幂等键 + 失败过先查重（P2-4）。
+        await flushOutbox(makeOutboxSender(gh), { accept: outboxMine });
+        await refreshOutboxN();
+        // 刚 flush 完，若当前正看着那折，重拉一次让新判显示。
+        const c = R.current.cur;
+        if (c) { loadComments(c.pr.number); restoreDead(c.pr.number); }
+      } while (flushAgain.current);
+    })().finally(() => { flushing.current = null; });
+    return flushing.current;
   }, [refreshOutboxN, restoreDead]);
   useEffect(() => { restoreDead(cur?.pr?.number); }, [cur?.pr?.number, restoreDead]);
 
@@ -370,8 +382,15 @@ function App() {
     refreshOutboxN();
     flushOut();                                   // 开机先试着把上次没发出去的补发
     const onOnline = () => flushOut();
+    // 回到前台也补一次：一直「在线」、只是当时没发出去（服务端抖了一下、弱网）的，等不来 online 事件。
+    // 队列里没有待发的就什么都不做，不为它多发请求。
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if ((await listOutbox()).some((it) => !it.dead && outboxMine(it))) flushOut();
+    };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVisible); };
   }, [flushOut, refreshOutboxN]);
 
   // 深链自带的仓 vs 本地配的仓（#7）。病根：以前深链是拿**收链人**配的仓去解析**发链人**给的折号——
