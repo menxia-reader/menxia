@@ -106,12 +106,18 @@ md.inline.ruler.before('link', 'wikilink', (state, silent) => {
   const frag = hash < 0 ? '' : target.slice(hash + 1).trim();
   // `[[#]]`：既没文件也没锚。放行会渲出 `<a href="">`，点了当场重载整页——不如原样当正文
   if (!file && !frag) return false;
+  // 双链的目标只能是**文档名**（相对路径），不是网址：带协议头、或以 `//` 开头的不认作双链，原样当正文。
+  // 要写网址用普通链接 `[名](网址)`，那条路有它自己的校验和新标签规矩。
+  if (/^[a-z][a-z0-9+.-]*:/i.test(file) || file.startsWith('//')) return false;
+  // vault 里写的是笔记名（无扩展名）；已带扩展名的按原样，别拼成 a.md.md。
+  // 只给锚不给文件（`[[#某节]]`）＝**本篇内**跳转，href 只留 `#片段`——
+  // 照旧拼 `.md#片段` 会指向一个叫「.md」的文件，是条生下来就死的链接。
+  // 文件名里的 `?` 也是名字的一部分：encodeURI 不转它，留着会被当成查询串，这里补转。
+  const href = (file ? encodeURI(/\.[a-z0-9]+$/i.test(file) ? file : `${file}.md`).replace(/\?/g, '%3F') : '')
+    + (frag ? `#${encodeURIComponent(frag)}` : '');
+  // 双链自己拼 href，不经 link 规则——所以在这里过同一道 validateLink，与普通链接放行的协议一致。
+  if (!state.md.validateLink(href)) return false;
   if (!silent) {
-    // vault 里写的是笔记名（无扩展名）；已带扩展名的按原样，别拼成 a.md.md。
-    // 只给锚不给文件（`[[#某节]]`）＝**本篇内**跳转，href 只留 `#片段`——
-    // 照旧拼 `.md#片段` 会指向一个叫「.md」的文件，是条生下来就死的链接。
-    const href = (file ? encodeURI(/\.[a-z0-9]+$/i.test(file) ? file : `${file}.md`) : '')
-      + (frag ? `#${encodeURIComponent(frag)}` : '');
     const open = state.push('link_open', 'a', 1);
     open.attrs = [['href', href], ['class', 'wikilink']];
     state.push('text', '', 0).content = label;
