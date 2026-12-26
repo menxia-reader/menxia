@@ -406,7 +406,7 @@ function App() {
         const ev = await api.pollEvents();
         if (!ev?.items?.length) return;
         const c = R.current.cur;
-        const list = await loadPRs();
+        const list = await loadPRs({ openFirst: false });   // 后台刷新只更新清单：停在清单页 / 总览的读者不被带进某一折
         const mine = c ? ev.items.filter((e) => e.review_id === c.pr.number) : [];
         if (!mine.length) { say(S.backend.eventsRefreshed(ev.items.length)); return; }
         // 「更新」状态条跟着事件走（refresh.requested / refresh.updated），不另开轮询
@@ -481,7 +481,9 @@ function App() {
     api.listClosedPRs().then(setClosedPrs, (err) => { setClosedPrs((v) => v || []); say(S.nav.closedFailed(err?.message || err)); });
   }
 
-  async function loadPRs() {
+  // openFirst：没有哪一折开着时自动打开队首。开机、存钥匙、点「刷新」要它；后台轮询不要——
+  // 那是读者没动手时发生的事，替他开一折等于替他把那一折记成「读过」。
+  async function loadPRs({ openFirst = true } = {}) {
     setPhase('app');
     setNotice('');
     try {
@@ -512,7 +514,7 @@ function App() {
           : S.deepLink.noFolderNumber;
       }
       // 在途中用户已手点开折子就别顶掉他。demo 带 ?list=1 时停在清单页（手机档截图用）。
-      if (list.length && !R.current.cur && !(DEMO && params.get('list') === '1')) { openPR(list[0]); applyBootDiff(); }
+      if (openFirst && list.length && !R.current.cur && !(DEMO && params.get('list') === '1')) { openPR(list[0]); applyBootDiff(); }
       flushPending();
       return list;                                        // 画可后要据此算「下一折是谁」
     } catch (err) {
