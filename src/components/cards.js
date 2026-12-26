@@ -106,7 +106,13 @@ export function ZongpiCard({ busy, onSend, onClose, questions = [], verdict = 'r
   // noteErr = 判（request_changes）判语为空——原先 ui.js 的 `if (!v) return` 一声不吭。
   const [qErr, setQErr] = useState(null);
   const [noteErr, setNoteErr] = useState('');
-  const ansOf = (q) => answers[q.id] || { option_ids: [], text: '' };
+  // 选择题只认这道题眼下还有的选项：题被换过（切到新版）之后，旧选项不算作答，也不会发出去
+  const ansOf = (q) => {
+    const a = answers[q.id] || { option_ids: [], text: '' };
+    if (q.kind === 'free_text') return a;
+    const ids = new Set((q.options || []).map((o) => o.id));
+    return a.option_ids.every((id) => ids.has(id)) ? a : { ...a, option_ids: a.option_ids.filter((id) => ids.has(id)) };
+  };
   const clearErrFor = (q) => setQErr((e) => (e && e.qid === q.id ? null : e));
   const toggle = (q, oid) => { clearErrFor(q); setAnswers((a) => {
     const cur = ansOf(q).option_ids;
@@ -194,7 +200,8 @@ export function ZongpiCard({ busy, onSend, onClose, questions = [], verdict = 'r
       ${noteErr && html`<div class="decision-err decision-note-err" role="alert">${noteErr}</div>`}
       <div class="anno-row">
         <button class="anno-ghost" onMouseDown=${(e) => e.preventDefault()} onClick=${onClose}>${S.action.discard}</button>
-        <button class="anno-save" onMouseDown=${(e) => e.preventDefault()} onClick=${send}>${busy ? S.action.sending : sendLabel}</button>
+        ${/* 发送在路上时按不动：同一条不发两遍（判 / 画可 / 关 都一样） */ ''}
+        <button class="anno-save" disabled=${Boolean(busy)} onMouseDown=${(e) => e.preventDefault()} onClick=${send}>${busy ? S.action.sending : sendLabel}</button>
       </div>
     </div>`;
 }

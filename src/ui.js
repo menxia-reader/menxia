@@ -189,7 +189,14 @@ function App() {
   // 判框的用途：null=判（request_changes）/ 'approve'=画可 / 'reject'=关。门下折带 questions 时，
   // 画可与关也要先答题，所以复用同一张卡（M3c 缺口 1/2）。GitHub 模式恒 null。
   const [verdictMode, setVerdictMode] = useState(null);
+  // 判框每经一个入口开一次或收一次（「判」「画可」「关」的按钮、卡上的「作罢」、换折、退回的那条填回），都换一个号。
+  // 一次发送回来时凭发出时的号认卡：只收发出它的那一张；这期间在别的折上、或在同一折上收了又开的卡是另一张，
+  // 不归它管（见 sendZongpi）。自己点「刷新看新版」留下来的卡还是原来那张，不换号。
+  const cardNo = useRef(0);
   const [zongpiSeed, setZongpiSeed] = useState(null);   // 补发永久失败退回判框的那条 {id, text, answers}；放弃/发出即出库
+  // 本次会话里已经出库的退回项的 id。出库是异步的：在它落定之前就开始读 outbox 的那一次填回，读到的清单里还有它——
+  // 已经发成 / 放弃的那条不能再拿来开卡（见 restoreDead）。
+  const seedsGone = useRef(new Set());
   const [busy, setBusy] = useState(false);
   const [float, setFloat] = useState(null);      // pendingAnchor
   const [commits, setCommits] = useState([]);    // rev 序列 v1..vN（vN=head）
@@ -254,6 +261,12 @@ function App() {
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：本折最新一条 refresh 请求 + live（本次会话亲眼看着变的）
   const [refreshReq, setRefreshReq] = useState(null);  // { rid, request_id, status, result_revision_no, error（仅折主有）, error_category, note, live } | null
   const [refreshAsk, setRefreshAsk] = useState(false); // 「要更新什么」小框开着没
+  // 小框每开一次、取消一次、换折收掉一次，都换一个号（同判框的 cardNo）：一条「更新」发成回来时只收发出它的那一个小框，
+  // 这期间取消了又打开的是另一个，它和里面新写的说明原样留着（见 sendRefresh）。
+  const refreshAskNo = useRef(0);
+  const [refreshBusy, setRefreshBusy] = useState(false); // 「更新」请求在路上：这期间确认钮按不动，同一条不发两遍
+  // 这折有新版、但读者正在写，所以先没切：{ rid, pr（清单里的新版那一项）} | null。见轮询那段与 switchToNewRev
+  const [newRev, setNewRev] = useState(null);
   // 锚点 400（docs/ANCHOR-FAIL-UX.md）：{ prNumber, draftId, n, quote } | null——标出那条草稿，问「改成整折评论再呈 / 取消」
   const [anchorFail, setAnchorFail] = useState(null);
   // 版本对比（docs/DIFF-STALE-TOAST.md）：{a, b} | null。URL ?diff=a..b 只在开机时认一次（深链开折之后套上）
@@ -275,7 +288,7 @@ function App() {
   const archived = Boolean(cur?.pr?.merged_at || cur?.pr?.closed_at);
   const canAnnotate = onHead && !archived && !readThrough; // 旧版 / 归档 / 通读一律只读（通读拼全书，行号跨章会撞）
   const happyUrl = parseHappySession(cur?.pr?.body);   // 呈折的那次奏对（agent 埋在 PR body 里）
-  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf };
+  R.current = { cur, zongpi, drafts, editing, busy, float, docPath, viewed, headSha, onHead, archived, canAnnotate, viewThread, zoomImg, prs, donePrs, dash, alsoShelf, refreshAsk, refreshBusy, zongpiSeed };
   // 「同时加入书架」只对当前这折生效：换折复位为关，免得上一折的勾悄悄带到下一折
   useEffect(() => { setAlsoShelf(false); }, [cur?.pr.number]);
   // P0 导航栈：清单 → 折 这一步进历史（手机档），popstate 回清单原位。见下方「地址栏」那段。
@@ -317,9 +330,10 @@ function App() {
   // 补发被拒（4xx）的判退回这折的判框：判文本 + 答题原样填回，提示原因，让他改一下再判
   const restoreDead = useCallback(async (prNumber) => {
     if (DEMO || prNumber == null) return;
-    const it = deadItemFor((await listOutbox()).filter(outboxMine), prNumber);
+    const it = deadItemFor((await listOutbox()).filter((x) => outboxMine(x) && !seedsGone.current.has(x.id)), prNumber);
     // 判框已开着（他正在写别的 / 已填回过）就不动，免得冲掉手上的字
     if (!it || R.current.cur?.pr.number !== prNumber || R.current.zongpi) return;
+    cardNo.current += 1;
     setVerdictMode(null);
     setZongpiSeed({ id: it.id, text: it.body || '', answers: answersToForm(it.answers) });
     setZongpi(true);
@@ -382,6 +396,8 @@ function App() {
   // 增量刷新：60s 轮询 + 回到前台时查一次。门下服务走 GET /events?since=（M3c）；
   // GitHub 走带 If-None-Match 的「最近更新一折」探针，没变 304 不耗主配额（bughunt P2-5，github.pollEvents）。
   // 有本折的新版本 → 重开到 head 并提示；只有新评论/判 → 重拉批注串；别的折动了 → 刷清单。
+  // 例外：读者正在写（判框 / 涂归编辑 / 「更新」小框开着）时不重开——一重开，没发出去的字就没了。
+  // 只记下「有新版」、挂提示，等他自己点「刷新看新版」（switchToNewRev）。
   const pollRef = useRef(null);
   useEffect(() => {
     if (!can('pollEvents')) return undefined;
@@ -399,8 +415,17 @@ function App() {
         }
         const fresh = (list || []).find((p) => p.number === c.pr.number);
         if (fresh && fresh.head?.sha !== c.pr.head?.sha) {
-          openPR(fresh);
-          setTimeout(() => say(S.backend.newRevision(fresh.svc?.revision_no ?? '?')), 0);
+          const now = R.current;   // 上面等过网络，写没写要看此刻
+          // editing 可能是个过期的号（那条草稿已呈出 / 在别的篇上）：只认眼前真开着编辑框的
+          const editorOpen = now.editing && now.drafts.some((d) => d.id === now.editing && d.path === now.docPath);
+          if (now.zongpi || editorOpen || now.refreshAsk) {
+            // cur 不动：这时发出去的判 / 画可带的仍是他读的那一版，服务端照旧按版本校验
+            setNewRev({ rid: fresh.number, pr: fresh });
+            if (now.cur?.pr.number === fresh.number) setTimeout(() => say(S.backend.newRevisionHeld(fresh.svc?.revision_no)), 0);
+          } else {
+            openPR(fresh);
+            setTimeout(() => say(S.backend.newRevision(fresh.svc?.revision_no ?? '?')), 0);
+          }
         } else {
           loadComments(c.pr.number);
         }
@@ -518,15 +543,27 @@ function App() {
     }
   }
 
-  function openPR(pr) {
+  // keepWriting：读者自己点「刷新看新版」切到**同一折**的新版时用——他正在写的不收：
+  // 判框（里面的字、答题）和「更新」小框原样留着。别的开折一律照旧收掉。
+  // 判框的用途不留：画可 / 关 只对他按下时读的那一版有效，新版上要再按一次。
+  function openPR(pr, { keepWriting = false } = {}) {
+    const keep = keepWriting && R.current.cur?.pr.number === pr.number;
+    // 题属于这一折，不属于某一版，而清单项不带题：详情回来之前（或取不到时）沿用眼前这折的题，
+    // 留着的判框才一直显示它们、必答照样拦。详情一到就以详情为准。
+    const heldQs = keep ? (R.current.cur.pr.svc?.questions || []) : [];
+    if (heldQs.length && !(pr.svc?.questions || []).length) pr = { ...pr, svc: { ...pr.svc, questions: heldQs } };
     if (!R.current.cur) histRef.current.listY = window.scrollY; // 从清单进折：记下清单滚到哪，回来还原
     setMoreOpen(false);
     setNotice('');
     setNextUp(null);      // 换折了，上一折的落地条就不该再挂着
     setFloat(null);
     editElsewhere(null);  // 换折前收掉空草稿：它存进的是**上一折**的 localStorage，回来还会堵在那儿
-    setZongpi(false);
-    setZongpiSeed(null);
+    setVerdictMode(null);   // 判框的用途（画可 / 关）只对刚才那折、那一版、那一次打开有效：换折、换版即作废，不指望每个开卡的入口都记得复位
+    if (!keep) {
+      cardNo.current += 1;
+      setZongpi(false);
+      setZongpiSeed(null);
+    }
     setDocErr(null);
     setDocPath(null);
     setDocTick(0);
@@ -544,7 +581,8 @@ function App() {
     // 拍板条数在药丸上常显，「有事要你决定」仍在余光里；桌面照旧按拍板点默认摊开。
     setBodyOpen(hasDecisions(pr.body) && !isPhone());
     setCur({ pr, files: null, docs: null });
-    setRefreshAsk(false);
+    if (!keep) { refreshAskNo.current += 1; setRefreshAsk(false); }
+    setNewRev(null);        // 开了哪一折都是开到它的最新版，「有新版、等他切」到此为止
     setAnchorFail((f) => (f && f.prNumber === pr.number ? f : null));
     setDiff(null);
     // 同一折重开（事件刷新切到新版）保留 live，换折清空；详情回来再按 svc.refresh 补
@@ -1451,27 +1489,51 @@ function App() {
   const svcQuestions = cur?.pr?.svc?.questions || [];
 
   // 退回判框的那条：发出 / 重新入队 / 放弃 都让它出库（放弃＝他看过原因、决定不发了）
-  function dropSeed() {
+  // cardToo=false：只出库，不动判框——发出它的那张卡已经不在眼前，眼前那张（和它填回的内容）是另一张
+  function dropSeed(cardToo = true) {
     const s = zongpiSeed;
     if (!s) return;
-    setZongpiSeed(null);
+    if (cardToo) setZongpiSeed(null);
+    seedsGone.current.add(s.id);
     removeOutbox(s.id).then(refreshOutboxN);
+  }
+
+  // 「判」按钮：题签行和手机底栏各有一颗，走同一个函数——开 / 收判框，用途一律回到「判」。
+  // 画可 / 关 的用途只由它们自己的按钮（qinci / rejectFolder）在当前这折置起。
+  function toggleZongpi() {
+    cardNo.current += 1;
+    setVerdictMode(null);
+    setZongpi((z) => !z);
   }
 
   async function sendZongpi(text, answers = []) {
     const c = R.current.cur;
     const v = text.trim();
     if (!c || R.current.busy) return;
-    // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里
-    if (verdictMode === 'approve') { setZongpi(false); setVerdictMode(null); return doApprove(c.pr, { answers, note: v }); }
-    if (verdictMode === 'reject') { setZongpi(false); setVerdictMode(null); return doReject(c.pr, { answers, note: v }); }
+    // 一次发送回来时只收发出它的那一张卡：眼前还是这一折，而且这期间卡没被收过、重开过（cardNo 没变）。
+    // 不然眼前那张是另一张，它和里面的字原样留着。判 / 画可 / 关 同一条规矩。
+    // 发出它的卡装的是退回的那条时多认一种：这期间卡换过号（离开这折又回来、收了又开），但眼前这张装的还是**同一条**——
+    // 那条发成就算送达，带着它的原文重开的卡一并收起，不留一张能把同一条再发一遍的卡。
+    // 装着另一条退回的判的卡、别的折上的卡，照旧不归它管。
+    // 这一种只认「判」：画可 / 关 发成不算把退回的那条判送达（它还在 outbox），带着它重开的卡是另一张卡，不收。
+    const no = cardNo.current;
+    const seedId = verdictMode ? null : zongpiSeed?.id;
+    const sameCard = () => R.current.cur?.pr.number === c.pr.number
+      && (cardNo.current === no || Boolean(seedId && R.current.zongpiSeed?.id === seedId));
+    // 画可 / 关 走判框作答后到这里：note 可空，题答在 answers 里。
+    // 发成了才收卡；没发成卡留着，字和作答都在——和「判」同一条规矩。
+    if (verdictMode === 'approve' || verdictMode === 'reject') {
+      const sent = await (verdictMode === 'approve' ? doApprove : doReject)(c.pr, { answers, note: v });
+      if (sent && sameCard()) { setZongpi(false); setVerdictMode(null); }
+      return;
+    }
     if (!v) return;
     setBusy(true);
     try {
       // ref = 打开（或轮询重开）这折时的 head：判落在他读的版本上，推了新版服务端 409，提示刷新、正文留在判框（P2-1）
       await api.createIssueComment(c.pr.number, v, { answers, ref: c.pr.head?.sha });
-      dropSeed();
-      setZongpi(false);
+      dropSeed(sameCard());
+      if (sameCard()) setZongpi(false);
       loadComments(c.pr.number); // 重拉：让刚呈的判立刻显示在折首
       setZongpiOpen(true);       // 折叠组默认收起，自己刚发的那条必须展开给他看见——否则回到「只能发不能看」
       say(S.zongpi.sent);
@@ -1480,8 +1542,8 @@ function App() {
       // 真错误（403/422 等有 .status）→ 照旧报错，那不是网络问题，排队也发不出去。
       const offline = !DEMO && typeof err?.status !== 'number' && (await enqueue(makeOutboxItem({ pr: c.pr.number, body: v, answers, backend: BACKEND, repo: gh.repoSlug?.() || '', ref: c.pr.head?.sha || null })));
       if (offline) {
-        dropSeed();               // 改过的版本已重新入队，退回来的旧项出库
-        setZongpi(false);
+        dropSeed(sameCard());     // 改过的版本已重新入队，退回来的旧项出库
+        if (sameCard()) setZongpi(false);
         await refreshOutboxN();
         say(S.zongpi.queued);
       } else {
@@ -1501,12 +1563,13 @@ function App() {
     const pending = R.current.drafts.length;
     const warn = pending ? S.merge.pendingDraftsWarn(pending) : '';
     // 门下折带「待你拍板」：先答题再画可——打开判框的画可态，答完由 sendZongpi → doApprove
-    if ((pr.svc?.questions || []).length) { setVerdictMode('approve'); setZongpi(true); return; }
+    if ((pr.svc?.questions || []).length) { cardNo.current += 1; setVerdictMode('approve'); setZongpi(true); return; }
     const shelfNote = R.current.alsoShelf && can('markShelved') ? S.decision.alsoShelfConfirm : '';
     if (!confirm(S.merge.confirm(pr.number, pr.title, warn) + shelfNote)) return;
     await doApprove(pr);
   }
 
+  // 返回发没发成（true / false）：答题卡据此决定收不收
   async function doApprove(pr, { answers, note } = {}) {
     setBusy(true);
     try {
@@ -1538,8 +1601,10 @@ function App() {
       // loadPRs 开头会 setNotice('')，提示得压在它之后
       say(S.merge.done(pr.number) + (next ? '' : ` ${S.merge.queueEmpty}`)
         + (shelf.shelved ? ` ${S.decision.alsoShelfDone}` : shelf.shelfError ? ` ${S.decision.alsoShelfFailed(shelf.shelfError.message)}` : ''));
+      return true;
     } catch (err) {
       say(S.merge.failed(err.message, pr.draft, pr.number));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1555,14 +1620,26 @@ function App() {
       return { ...r, rid, live: Boolean(live || keep) };
     });
   }
+  // 「更新」小框的开 / 取消。已经开着时再点一次「更新」不算重开：小框和里面的字没动过，还是原来那一个。
+  function askRefresh(open) {
+    if (R.current.refreshAsk !== open) refreshAskNo.current += 1;
+    setRefreshAsk(open);
+  }
   async function sendRefresh(note) {
     const c = R.current.cur;
-    if (!c || !can('requestRefresh')) return;
-    setRefreshAsk(false); setMoreOpen(false);
+    if (!c || !can('requestRefresh') || R.current.refreshBusy) return;
+    setMoreOpen(false);
+    setRefreshBusy(true);
+    const no = refreshAskNo.current;
     try {
-      adoptRefresh(c.pr.number, await api.requestRefresh(c.pr.number, note), true);
+      const r = await api.requestRefresh(c.pr.number, note);
+      // 发成了才收小框，而且只收发出它的那一个（眼前还是这一折、这期间小框没被取消过重开过）；没发成小框留着，写的说明还在
+      if (refreshAskNo.current === no && R.current.cur?.pr.number === c.pr.number) setRefreshAsk(false);
+      adoptRefresh(c.pr.number, r, true);
     } catch (err) {
       say(S.refreshReq.sendFailed(err.message));
+    } finally {
+      setRefreshBusy(false);
     }
   }
   async function reloadForRefresh() {
@@ -1571,6 +1648,22 @@ function App() {
     const list = await loadPRs();
     const fresh = (list || []).find((p) => p.number === c.pr.number);
     openPR(fresh || c.pr);
+  }
+
+  // 「有新版」条 / 提示上的「刷新看新版」：他自己点了才切，而且正在写的不丢——
+  // 编辑中的涂归先存成草稿（它写于旧版，呈出时照旧按旧版草稿处理）；判框与「更新」小框原样留着（openPR 的 keepWriting）。
+  const heldRev = newRev && cur && newRev.rid === cur.pr.number ? newRev : null;
+  function switchToNewRev() {
+    const c = R.current.cur;
+    if (!newRev || !c || c.pr.number !== newRev.rid) return;
+    const ed = R.current.editing;
+    const ta = ed ? document.querySelector(`#margin-col .anno-card[data-draft-id="${CSS.escape(ed)}"] textarea`) : null;
+    if (ta) saveDraft(ed, ta.value);
+    // 画可 / 关的答题卡开着：切过去卡留着、用途回到「判」，提示里跟一句，免得他以为还是画可 / 关
+    const was = R.current.zongpi ? verdictMode : null;
+    openPR(newRev.pr, { keepWriting: true });
+    const no = newRev.pr.svc?.revision_no ?? '?';
+    setTimeout(() => say(S.backend.newRevision(no) + (was ? S.backend.cardNowJudge(was) : '')), 0);
   }
 
   // ── 版本对比（docs/DIFF-STALE-TOAST.md）：只门下服务（有 listRevisions）且 ≥2 版时可用 ──
@@ -1594,10 +1687,11 @@ function App() {
     const c = R.current.cur;
     if (!c || R.current.archived || !can('rejectPR')) return;
     if (!R.current.onHead) return say(S.merge.oldRevBlocked);
-    if ((c.pr.svc?.questions || []).length) { setVerdictMode('reject'); setZongpi(true); setMoreOpen(false); return; }
+    if ((c.pr.svc?.questions || []).length) { cardNo.current += 1; setVerdictMode('reject'); setZongpi(true); setMoreOpen(false); return; }
     if (!confirm(S.decision.rejectConfirm(c.pr.number, c.pr.title))) return;
     doReject(c.pr);
   }
+  // 与 doApprove 一样返回发没发成
   async function doReject(pr, { answers, note } = {}) {
     setBusy(true); setMoreOpen(false);
     try {
@@ -1606,8 +1700,10 @@ function App() {
       setCur((c) => (c && c.pr.number === pr.number ? { ...c, pr: { ...c.pr, closed_at: new Date().toISOString() } } : c));
       await loadPRs();
       say(S.decision.rejectDone(pr.number));
+      return true;
     } catch (err) {
       say(S.decision.rejectFailed(err.message));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -2096,7 +2192,7 @@ function App() {
         onStale=${can('requestRefresh') ? (pr) => {
           setDash(false); setMem(false);
           if (R.current.cur?.pr.number !== pr.number) openPR(pr);
-          setMoreOpen(false); setRefreshAsk(true);
+          setMoreOpen(false); askRefresh(true);
         } : null} />
       <main>
         <${Topbar} cur=${cur} archived=${archived} onHead=${onHead} busy=${busy}
@@ -2117,19 +2213,20 @@ function App() {
           onUpdate=${() => { setUpdating(true); say(S.stale.updating); hardUpdate([...BUILD_FILES, ...VENDOR_FILES]); }}
           onReadStep=${(i) => { const c = clampStep(i); setReadStepState(c); setReadStep(c); }}
           onRefresh=${() => { setCur(null); setDocPath(null); loadPRs(); }}
-          onCopyRef=${copyRef} onCarry=${carryOut} onZongpi=${() => { setVerdictMode(null); setZongpi((z) => !z); }}
+          onCopyRef=${copyRef} onCarry=${carryOut} onZongpi=${toggleZongpi}
           onReject=${can('rejectPR') ? rejectFolder : null} onShelve=${can('markShelved') ? shelveFolder : null}
           onSubmit=${submitAll} onQinci=${qinci}
           alsoShelf=${alsoShelf} onAlsoShelf=${can('markShelved') ? setAlsoShelf : null}
           onShelfToggle=${can('markShelved') && can('markDone') ? toggleShelf : null}
           onRefreshReq=${can('requestRefresh') && cur && cur.pr.svc?.status !== 'withdrawn'
             && !(cur.pr.svc?.is_decider === false && cur.pr.svc?.is_owner === false)
-            ? () => { setMoreOpen(false); setRefreshAsk(true); } : null}
+            ? () => { setMoreOpen(false); askRefresh(true); } : null}
           refreshReq=${refreshReq && refreshReq.rid === cur?.pr.number ? refreshReq : null}
-          refreshAsk=${refreshAsk}
+          refreshAsk=${refreshAsk} refreshBusy=${refreshBusy}
           viewedNo=${Number((/@(\d+)$/.exec(viewed || headSha || '') || [])[1]) || null}
-          onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => setRefreshAsk(false)}
-          onRefreshReload=${reloadForRefresh}
+          onRefreshSubmit=${sendRefresh} onRefreshCancel=${() => askRefresh(false)}
+          onRefreshReload=${heldRev ? switchToNewRev : reloadForRefresh}
+          newRev=${heldRev ? { no: heldRev.pr.svc?.revision_no ?? null } : null} onNewRev=${switchToNewRev}
           refreshOwner=${cur?.pr.svc?.is_owner === true}
           onRefreshRetry=${cur?.pr.svc?.is_owner === true ? () => sendRefresh(refreshReq?.note || '') : null}
           onRefreshDismiss=${() => setRefreshReq(null)}
@@ -2234,7 +2331,7 @@ function App() {
               : html`<article id="doc" key="doc-island" ref=${docRef}></article>`}
             <div id="margin-col" class="margin-col">
               ${zongpi && html`<${ZongpiCard} key=${zongpiSeed?.id || 'zongpi'} seed=${zongpiSeed} busy=${busy} onSend=${sendZongpi} questions=${svcQuestions}
-                verdict=${verdictMode || 'request_changes'} onClose=${() => { dropSeed(); setZongpi(false); setVerdictMode(null); }} />`}
+                verdict=${verdictMode || 'request_changes'} onClose=${() => { cardNo.current += 1; dropSeed(); setZongpi(false); setVerdictMode(null); }} />`}
               ${marginItems.map((m) => m.el)}
               ${others > 0 && html`<p class="margin-note">${S.margin.otherDocs(others)}</p>`}
             </div>
@@ -2273,7 +2370,7 @@ function App() {
           <button class="mobile-bar-btn mobile-bar-back" title=${S.mobileBar.backTitle}
             onClick=${onNavBtn}>${S.mobileBar.back}</button>
           <button class="mobile-bar-btn" title=${archived ? S.action.zongpiArchivedTitle : ''}
-            onClick=${() => setZongpi((z) => !z)}>${S.action.zongpi}</button>
+            onClick=${toggleZongpi}>${S.action.zongpi}</button>
           ${drafts.length > 0 && html`
             <button class="mobile-bar-btn mobile-bar-submit" disabled=${busy || !onHead}
               title=${onHead ? '' : S.action.submitOldRevTitle} onClick=${submitAll}>

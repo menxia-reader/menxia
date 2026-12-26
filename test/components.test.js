@@ -913,6 +913,36 @@ test('顶栏：已画可折 ⋯ 菜单「加入书架 / 移出书架」，按阅
     assert.ok(find(live, cls('refresh-dismiss')));
     assert.equal(refreshBarState({ status: 'done', result_revision_no: 4, live: false }, 4), null, '几周前的 done 不该每次开折都挂着');
   });
+  test('有新版等读者自己切：题签下挂一条、任何临时提示旁带一颗「刷新看新版」；「更新」状态条已有那颗钮时不重复挂', async () => {
+    const { NewRevBar } = await import('../src/components/topbar.js');
+    const base = { cur: { pr: { number: 1, title: 'x' } }, onMore: () => {}, onRefresh: () => {}, onCopyRef: () => {}, onZongpi: () => {}, onSubmit: () => {}, onQinci: () => {} };
+    const isBar = (v) => v.type === NewRevBar;
+    // 平时：没有条，提示里也没有那颗钮
+    const idle = Topbar({ ...base, notice: '判已呈' });
+    assert.equal(find(idle, isBar), null);
+    assert.equal(find(idle, cls('notice-new-rev')), null);
+    // 有新版等他切：条 + 提示里的钮，点哪颗都是同一个动作
+    const clicks = [];
+    const held = Topbar({ ...base, notice: '判呈递失败：有新版本，刷新后再判', newRev: { no: 3 }, onNewRev: () => clicks.push('switch') });
+    const bar = find(held, isBar);
+    assert.ok(bar, '题签下应有「有新版」条');
+    const rendered = NewRevBar(bar.props);
+    assert.match(textOf(rendered), /这折有新版本（v3）/);
+    const barBtn = find(rendered, cls('refresh-reload'));
+    assert.equal(textOf(barBtn), '刷新看新版');
+    const noticeBtn = find(held, cls('notice-new-rev'));
+    assert.equal(textOf(noticeBtn), '刷新看新版');
+    barBtn.props.onClick(); noticeBtn.props.onClick();
+    assert.deepEqual(clicks, ['switch', 'switch']);
+    // GitHub 源没有版本号：不写「v…」
+    assert.doesNotMatch(textOf(NewRevBar({ no: null })), /v/);
+    // 「更新」状态条已经带着「刷新看新版」（正在读的版本比结果旧）：不再多挂一条
+    const dup = Topbar({ ...base, newRev: { no: 4 }, onNewRev: () => {}, viewedNo: 3,
+      refreshReq: { status: 'done', result_revision_no: 4, live: true }, onRefreshReload: () => {} });
+    assert.equal(find(dup, isBar), null);
+    // 「更新」状态条没带那颗钮（还在排队）：照挂
+    assert.ok(find(Topbar({ ...base, newRev: { no: 4 }, onNewRev: () => {}, viewedNo: 3, refreshReq: { status: 'queued' } }), isBar));
+  });
   test('更新按钮：只在给了 onRefreshReq 时出现（GitHub 源 / withdrawn 不给）；排队/更新中禁用', () => {
     const base = { cur: { pr: { number: 1, title: 'x' } }, onMore: () => {}, onRefresh: () => {}, onCopyRef: () => {}, onZongpi: () => {}, onSubmit: () => {}, onQinci: () => {} };
     assert.equal(find(Topbar(base), cls('refresh-req-btn')), null);

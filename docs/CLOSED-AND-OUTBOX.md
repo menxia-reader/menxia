@@ -34,8 +34,13 @@
 
 **出库时机**：发出成功、改完又断网重新入队、或点「放弃」，三种都把那条 dead 项删掉。点顶栏「判」关掉判框不算放弃，下次开这折还会退回来。
 
+**发送在路上时又退回来一次**：改过的那条还没回信，他离开这折又回来（或把判框收了又开），dead 项还在库里，判框会带着原文再开一张。
+先前那条一发成，这条就算送达：这一折上装着**同一条**的卡一并收起；出库落定之前读到的旧清单里还有它，也不再拿它开卡（本次会话里出过库的 id 记着）。
+装着另一条 dead 项的卡、别的折上的卡不动。
+
 ## 验证
 
 - `test/offline.test.js` 新增 4 条：判据表、dead 标记且不再重试、缺 answers 的老项吃 400 后标 dead、`deadItemFor` / `answersToForm`。
 - `[svc]` 冒烟新增 2 条（`svc-closed-tab-lists-rejected`、`svc-closed-open-readonly`），期望数 36→38。
 - 退回判框这条 UI 路径**没有浏览器端到端测试**：demo 模式整个跳过 IDB / outbox（`if (DEMO) return`），要测得先给 demo 开一个假 IDB 口子。
+  node 里有整机测试：`test/app-harness.mjs` 开机时给 `outbox` 就装一个内存 IndexedDB，`test/verdict-card-send.test.js` 测「发送在路上时又退回来一次」那几条。

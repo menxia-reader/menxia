@@ -50,7 +50,17 @@ export function RefreshBar({ req, viewedNo, onReload, onRetry, onDismiss, onSeeC
   </div>`;
 }
 
-export function RefreshAsk({ onSubmit, onCancel }) {
+// 「有新版」条：后台查到这折出了新版，而读者正在写——不替他换页，挂这一条等他自己切。
+// 和「更新」状态条是同一种条、同一颗「刷新看新版」。
+export function NewRevBar({ no, onSwitch }) {
+  return html`<div class="refresh-bar refresh-done new-rev-bar" role="status">
+    <span class="refresh-text">${S.backend.newRevisionWaiting(no)}</span>
+    <button class="refresh-act refresh-reload" onClick=${onSwitch}>${S.refreshReq.doneReload}</button>
+  </div>`;
+}
+
+// busy：这条「更新」请求在路上——确认钮按不动，同一条不发两遍
+export function RefreshAsk({ onSubmit, onCancel, busy = false }) {
   const submit = (e) => {
     e.preventDefault();
     const ta = e.currentTarget.querySelector('textarea');
@@ -61,7 +71,7 @@ export function RefreshAsk({ onSubmit, onCancel }) {
     <textarea class="refresh-note" rows="2" maxlength="1000" placeholder=${S.refreshReq.askPlaceholder}
       onKeyDown=${(e) => { if (e.key === 'Escape') onCancel?.(); }}></textarea>
     <span class="refresh-ask-btns">
-      <button type="submit" class="btn-primary refresh-ok">${S.refreshReq.askOk}</button>
+      <button type="submit" class="btn-primary refresh-ok" disabled=${Boolean(busy)}>${S.refreshReq.askOk}</button>
       <button type="button" class="btn-ghost refresh-cancel" onClick=${onCancel}>${S.refreshReq.askCancel}</button>
     </span>
   </form>`;
@@ -77,11 +87,13 @@ export function Topbar({
   alsoShelf = false, onAlsoShelf = null, onShelfToggle = null,
   nextUp, onNextUp, onNoticeClose,
   // 「更新」（门下 D-19，docs/REFRESH-BUTTON.md）：onRefreshReq 为 null＝不露按钮（GitHub 源 / withdrawn / 非拍板人）
-  onRefreshReq = null, refreshReq = null, refreshAsk = false, viewedNo = null,
+  onRefreshReq = null, refreshReq = null, refreshAsk = false, refreshBusy = false, viewedNo = null,
   onRefreshSubmit, onRefreshCancel, onRefreshReload, onRefreshRetry, onRefreshDismiss, refreshOwner = false,
   // 版本对比 / 可能过时（docs/DIFF-STALE-TOAST.md）：onDiff 为 null＝不露「对比版本」（GitHub 源 / 只有一版）；
   // staleWeeks>0 且能发起「更新」时题签旁挂灰色「N 周未更新」，点了＝onRefreshReq
   onDiff = null, onDiffPair = null, staleWeeks = 0,
+  // newRev：这折有新版、等读者自己切（{ no } | null）；onNewRev＝他点了「刷新看新版」
+  newRev = null, onNewRev = null,
 }) {
   const pct = percentOf(readStep);
   // 面包屑根词跟折的实际归属走：遗留闲读折在读毕书架（未画可组）、画可折在已画可。写死「待审」
@@ -173,9 +185,12 @@ export function Topbar({
               </span>`}
           </span>
         </div>
-        ${cur && refreshAsk && html`<${RefreshAsk} onSubmit=${onRefreshSubmit} onCancel=${onRefreshCancel} />`}
+        ${cur && refreshAsk && html`<${RefreshAsk} onSubmit=${onRefreshSubmit} onCancel=${onRefreshCancel} busy=${refreshBusy} />`}
         ${cur && html`<${RefreshBar} req=${refreshReq} viewedNo=${viewedNo} owner=${refreshOwner === true}
           onReload=${onRefreshReload} onRetry=${onRefreshRetry} onDismiss=${onRefreshDismiss} onSeeChanges=${onDiffPair} />`}
+        ${/* 「更新」状态条已经挂着「刷新看新版」时不再重复挂一条（那颗钮此时走的也是 onNewRev，见 ui.js） */ ''}
+        ${cur && newRev && !refreshBarState(refreshReq, viewedNo, refreshOwner === true)?.reload && html`
+          <${NewRevBar} no=${newRev.no} onSwitch=${onNewRev} />`}
         ${stale && html`
           <p class="notice stale-banner">
             ${S.stale.banner}
@@ -187,6 +202,9 @@ export function Topbar({
         ${notice && html`<p class="notice">${notice}${nextUp && html`
           <button class="btn-ghost notice-next" title=${S.merge.nextUpTitle}
             onClick=${onNextUp}>${S.merge.nextUp(nextUp.number, nextUp.title)}</button>`}
+          ${/* 有新版等他切时，任何一条提示旁都带着这颗钮：手机上题签会滚走，提示条是钉在视口里的 */ ''}
+          ${newRev && html`<button class="btn-ghost notice-next notice-new-rev"
+            onClick=${onNewRev}>${S.refreshReq.doneReload}</button>`}
           ${/* 手机档提示条是 fixed 浮条，得有地方关；桌面档 .notice-close 不显示（布局不变）。 */ ''}
           ${onNoticeClose && html`<button class="btn-ghost notice-close" title=${S.mobileBar.noticeCloseTitle}
             onClick=${onNoticeClose}>${S.mobileBar.noticeClose}</button>`}</p>`}
