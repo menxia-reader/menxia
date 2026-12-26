@@ -162,22 +162,72 @@ test('M2：sandbox.html 里 mermaid 没加载上时，立刻回 error 而不是�
   const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   assert.equal(inline.length, 1);
   let handler = null;
-  const ctx = vm.createContext({ addEventListener: (t, fn) => { if (t === 'message') handler = fn; } });
+  // 壳只在沙箱里（origin 为 "null"）干活、只应答嵌它的那一页（见下面两条）：这里按它真被嵌入时的样子给 origin 与 parent
+  const replies = [];
+  const embedder = { postMessage: (m) => replies.push(m) };
+  const ctx = vm.createContext({ origin: 'null', parent: embedder, addEventListener: (t, fn) => { if (t === 'message') handler = fn; } });
   vm.runInContext(inline[0], ctx);          // 无 mermaid 全局 = vendor 被 CSP 拦下
   assert.ok(handler, '监听器没挂上：主页只能等超时');
-  const replies = [];
-  await handler({ data: { type: 'mermaid', id: 'mm1', src: 'graph TD; a-->b', theme: 'light' },
-    source: { postMessage: (m) => replies.push(m) } });
+  await handler({ data: { type: 'mermaid', id: 'mm1', src: 'graph TD; a-->b', theme: 'light' }, source: embedder });
   assert.equal(replies.length, 1);
   assert.equal(replies[0].type, 'error');
   assert.equal(replies[0].id, 'mm1');
   // 正常路径没被改坏：有 mermaid 时照常回 svg
-  const ok = vm.createContext({ addEventListener: (t, fn) => { if (t === 'message') handler = fn; },
+  const r2 = [];
+  const embedder2 = { postMessage: (m) => r2.push(m) };
+  const ok = vm.createContext({ origin: 'null', parent: embedder2, addEventListener: (t, fn) => { if (t === 'message') handler = fn; },
     mermaid: { initialize() {}, render: async () => ({ svg: '<svg/>' }) } });
   vm.runInContext(inline[0], ok);
-  const r2 = [];
-  await handler({ data: { type: 'mermaid', id: 'mm2', src: 'x' }, source: { postMessage: (m) => r2.push(m) } });
+  await handler({ data: { type: 'mermaid', id: 'mm2', src: 'x' }, source: embedder2 });
   assert.deepEqual(JSON.parse(JSON.stringify(r2)), [{ type: 'svg', id: 'mm2', svg: '<svg/>' }]);   // vm 里造的对象跨 realm
+});
+
+// sandbox.html 这张壳只在沙箱里干活（2026-12 体检）。
+// 主页用 sandbox="allow-scripts" 嵌它：没有同源权限，壳的源是不透明的（origin 读出来是字符串 "null"），
+// 碰不到站点自己的存储。规矩：
+//   - 壳发现自己不在不透明源里（被直接打开、或被没加 sandbox 的页面嵌入），就什么都不做：不初始化 mermaid、不听消息；
+//   - 在沙箱里也只应答嵌它的那一页发来的消息。
+// 同上，拿 vm 跑真 sandbox.html 里的内联脚本。
+const sandboxInline = async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../sandbox.html', import.meta.url), 'utf8');
+  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])[0];
+};
+const runSandbox = async (globals) => {
+  const vm = await import('node:vm');
+  const seen = { handler: null, initialized: 0, rendered: 0 };
+  const ctx = vm.createContext({
+    addEventListener: (t, fn) => { if (t === 'message') seen.handler = fn; },
+    mermaid: { initialize() { seen.initialized += 1; }, render: async () => { seen.rendered += 1; return { svg: '<svg/>' }; } },
+    ...globals,
+  });
+  vm.runInContext(await sandboxInline(), ctx);
+  return seen;
+};
+
+test('sandbox.html 只在不透明源里干活：以站点自己的源被打开时，不初始化 mermaid、不听消息', async () => {
+  const embedder = { postMessage() {} };
+  for (const origin of ['https://menxia-reader.github.io', 'http://127.0.0.1:4188']) {
+    const seen = await runSandbox({ origin, parent: embedder });
+    assert.equal(seen.handler, null, `${origin}：不在沙箱里就不该听消息`);
+    assert.equal(seen.initialized, 0, `${origin}：不在沙箱里就不该初始化 mermaid`);
+  }
+  const boxed = await runSandbox({ origin: 'null', parent: embedder });
+  assert.ok(boxed.handler, '在沙箱里（origin 为 "null"）照常听消息');
+  assert.ok(boxed.initialized > 0, '在沙箱里照常初始化');
+});
+
+test('sandbox.html 在沙箱里只应答嵌它的那一页：别的窗口发来的消息不理', async () => {
+  const replies = [];
+  const embedder = { postMessage: (m) => replies.push(['embedder', m.type]) };
+  const other = { postMessage: (m) => replies.push(['other', m.type]) };
+  const seen = await runSandbox({ origin: 'null', parent: embedder });
+  await seen.handler({ data: { type: 'mermaid', id: 'mm1', src: 'graph TD; a-->b' }, source: other });
+  assert.equal(seen.rendered, 0, '不是嵌它的那一页发来的，不渲');
+  assert.deepEqual(replies, [], '也不回话');
+  await seen.handler({ data: { type: 'mermaid', id: 'mm2', src: 'graph TD; a-->b' }, source: embedder });
+  assert.equal(seen.rendered, 1);
+  assert.deepEqual(replies, [['embedder', 'svg']]);
 });
 
 // review M3：深链/跳转的 60ms 滚动跑在渲图之前，图换进来把目标推走。ui.js 顶层要 preact/window，

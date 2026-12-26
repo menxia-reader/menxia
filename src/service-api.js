@@ -486,10 +486,11 @@ const fetchComments = (id) => shared(`comments:${id}`, () =>
 
 export const listPRComments = (id) => fetchComments(id).then((items) => splitComments(items).inline);
 
+// 判没取到就如实失败（调用方给提示），不当成「这折没有判」——两者在屏幕上不能长成一个样
 export async function listIssueComments(id) {
   const [items, decisions] = await Promise.all([
     fetchComments(id),
-    json(`/reviews/${encodeURIComponent(id)}/decisions`).then((d) => d?.items || []).catch(() => []),
+    json(`/reviews/${encodeURIComponent(id)}/decisions`).then((d) => d?.items || []),
   ]);
   return [...splitComments(items).convo, ...decisions.map(decisionToComment)];
 }

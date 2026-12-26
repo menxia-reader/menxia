@@ -93,6 +93,16 @@ test('listPRFiles / listPRComments 分页取全：满页续拉、不满页停', 
   assert.equal(calls.length, 2, '第二页不满 100 就该停，不能继续空转');
 });
 
+test('listOpenPRs 分页取全：待审的折超过一页时不漏', async () => {
+  const page1 = Array.from({ length: 100 }, (_, i) => ({ number: i + 1 }));
+  stubFetch((_url, _opts, nth) => ok(nth === 1 ? page1 : [{ number: 101 }, { number: 102 }]));
+  const prs = await gh.listOpenPRs();
+  assert.equal(prs.length, 102, '第二页的折也要在清单里');
+  assert.equal(calls.length, 2, '第二页不满就该停');
+  assert.match(calls[0].url, /\/repos\/owner\/repo\/pulls\?state=open&per_page=100&page=1&sort=updated&direction=desc$/);
+  assert.match(calls[1].url, /&page=2&/);
+});
+
 test('submitReview: commit_id 与原子批注一起送出（漏了会按最新 head 静默钉错行）', async () => {
   stubFetch(() => ok({}));
   await gh.submitReview(3, { body: '正文', comments: [{ path: 'a.md', line: 2, side: 'RIGHT', body: 'x' }], commitId: 'deadbeef' });

@@ -200,7 +200,7 @@ export function validRightLines(patch) {
 }
 
 // ── 草稿持久化（localStorage，按 PR 号）──
-const draftsKey = (num) => `zhupi.drafts.${num}`;
+export const draftsKey = (num) => `zhupi.drafts.${num}`;
 
 export function loadDrafts(num) {
   try { return JSON.parse(localStorage.getItem(draftsKey(num)))?.items || []; } catch { return []; }

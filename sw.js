@@ -21,7 +21,7 @@
 // 版本号：**改任何应用壳文件后，把这里 +1**。它决定 cache 名，换名即让旧缓存在 activate 被清。
 // 与 ui.js 的 detectNewBuild 是两套独立机制（那个提示「有新版，点刷新」；这个管离线壳的失效），
 // 故意不耦合：detectNewBuild 依赖网络回源，SW 版本管的恰恰是没网时给谁。
-export const SW_VERSION = 'v9';
+export const SW_VERSION = 'v10';
 
 // cache 名带版本。同源多部署（GitHub Pages 只有一个源）下够用；换名 = 旧缓存 activate 即弃。
 export const cacheName = (version = SW_VERSION) => `menxia-shell-${version}`;
@@ -61,6 +61,20 @@ export function isAppShell(request) {
 // 「没啥变化」）。一律 no-cache：带 ETag 回源校验，没变只回 304，不多花流量。页面自己要 reload 的照旧。
 export const networkCacheMode = (request) => (request.cache === 'reload' ? 'reload' : 'no-cache');
 
+// 壳缓存的键。开页面（导航）一律按「去掉查询串和 # 的地址」存取：同一路径的页面不管带什么查询串都是同一份 HTML，
+// 而地址栏会被 app 改写成 ?repo=…&pr=…（history.replaceState）——那个地址浏览器从没真的请求过，
+// 连查询串当键的话，断网刷新时就对不上、拿不到壳。同一路径因此也只留最近取到的那一张。
+// 脚本 / 样式等照旧按完整地址。算不出来就退回原样：绝不能因为算键抛错，让本来通的请求失败。
+export function shellKey(request) {
+  try {
+    if (request.mode !== 'navigate' && request.destination !== 'document') return request;
+    const u = new URL(request.url);
+    u.search = '';
+    u.hash = '';
+    return u.href;
+  } catch { return request; }
+}
+
 // —— 以下是事件装配。只在真正的 SW 全局（有 self.addEventListener）里运行；
 //    node 测试 import 本文件时，typeof self 为 'undefined'，整段跳过。——
 
@@ -96,13 +110,14 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function' &
   // network-first：网络成功 → 用它 + 顺手刷缓存；失败 → 落缓存；都没有 → 让错误照常抛。
   async function networkFirst(request) {
     const cache = await caches.open(cacheName());
+    const key = shellKey(request);                             // 导航不带查询串存取，见 shellKey
     try {
       const fresh = await fetch(request, { cache: networkCacheMode(request) });
       // 只缓存成功的完整响应（opaque/206 不缓存，避免存半截或存不了的）。
-      if (fresh && fresh.ok && fresh.type === 'basic') cache.put(request, fresh.clone());
+      if (fresh && fresh.ok && fresh.type === 'basic') cache.put(key, fresh.clone());
       return fresh;
     } catch (err) {
-      const cached = await cache.match(request);
+      const cached = await cache.match(key);
       if (cached) return cached;
       throw err;                                               // 没网又没缓存：如实失败，不假装成功
     }

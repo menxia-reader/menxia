@@ -319,6 +319,20 @@ function App() {
     });
   }, []);
 
+  // 草稿存在 localStorage，同一个浏览器的两个标签页共用一份。别的标签页动了眼前这一折的草稿，这一页跟着重读：
+  // 不然这一页下一次保存，会拿自己内存里的旧清单把那边写的盖掉。正编辑的那条要是在那边没了，编辑态一并收掉。
+  useEffect(() => {
+    const onStorage = (e) => {
+      const n = R.current.cur?.pr.number;
+      if (n == null || e.key !== A.draftsKey(n)) return;
+      const ds = A.loadDrafts(n);
+      setDrafts(ds);
+      setEditing((id) => (id && !ds.some((d) => d.id === id) ? null : id));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   useEffect(() => { if (!DEMO) detectNewBuild().then(setStale); }, []);
 
   // ── M2 离线包：装 SW + 开机/联网时 flush 判 outbox ──
@@ -339,14 +353,26 @@ function App() {
     setZongpi(true);
     setTimeout(() => setNotice(S.offline.dead(it.dead.message)), 0);   // 熬过 openPR 的 setNotice('')
   }, []);
-  const flushOut = useCallback(async () => {
-    // 逐条把待发判发出去；成功即出队。sender 抛错的留队可重试，4xx 永久失败标 dead（见 offline.flushOutbox）。
-    // sender 带 answers（P1-3）、幂等键 + 失败过先查重（P2-4）。
-    await flushOutbox(makeOutboxSender(gh), { accept: outboxMine });
-    await refreshOutboxN();
-    // 刚 flush 完，若当前正看着那折，重拉一次让新判显示。
-    const c = R.current.cur;
-    if (c) { loadComments(c.pr.number); restoreDead(c.pr.number); }
+  // 同一时刻只跑一轮补发：两轮并着跑，会各自读到同一条、各发一遍。
+  // 一轮还在跑时又来一次（联网事件、回到前台）：不另起一轮，记一笔，等这一轮完了接着再跑一轮——
+  // 这一轮可能已经试过那一条、正在收尾，后来的那次不能就这么没了。
+  const flushing = useRef(null);
+  const flushAgain = useRef(false);
+  const flushOut = useCallback(() => {
+    if (flushing.current) { flushAgain.current = true; return flushing.current; }
+    flushing.current = (async () => {
+      do {
+        flushAgain.current = false;
+        // 逐条把待发判发出去；成功即出队。sender 抛错的留队可重试，4xx 永久失败标 dead（见 offline.flushOutbox）。
+        // sender 带 answers（P1-3）、幂等键 + 失败过先查重（P2-4）。
+        await flushOutbox(makeOutboxSender(gh), { accept: outboxMine });
+        await refreshOutboxN();
+        // 刚 flush 完，若当前正看着那折，重拉一次让新判显示。
+        const c = R.current.cur;
+        if (c) { loadComments(c.pr.number); restoreDead(c.pr.number); }
+      } while (flushAgain.current);
+    })().finally(() => { flushing.current = null; });
+    return flushing.current;
   }, [refreshOutboxN, restoreDead]);
   useEffect(() => { restoreDead(cur?.pr?.number); }, [cur?.pr?.number, restoreDead]);
 
@@ -356,8 +382,15 @@ function App() {
     refreshOutboxN();
     flushOut();                                   // 开机先试着把上次没发出去的补发
     const onOnline = () => flushOut();
+    // 回到前台也补一次：一直「在线」、只是当时没发出去（服务端抖了一下、弱网）的，等不来 online 事件。
+    // 队列里没有待发的就什么都不做，不为它多发请求。
+    const onVisible = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if ((await listOutbox()).some((it) => !it.dead && outboxMine(it))) flushOut();
+    };
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVisible); };
   }, [flushOut, refreshOutboxN]);
 
   // 深链自带的仓 vs 本地配的仓（#7）。病根：以前深链是拿**收链人**配的仓去解析**发链人**给的折号——
@@ -406,7 +439,7 @@ function App() {
         const ev = await api.pollEvents();
         if (!ev?.items?.length) return;
         const c = R.current.cur;
-        const list = await loadPRs();
+        const list = await loadPRs({ openFirst: false });   // 后台刷新只更新清单：停在清单页 / 总览的读者不被带进某一折
         const mine = c ? ev.items.filter((e) => e.review_id === c.pr.number) : [];
         if (!mine.length) { say(S.backend.eventsRefreshed(ev.items.length)); return; }
         // 「更新」状态条跟着事件走（refresh.requested / refresh.updated），不另开轮询
@@ -481,13 +514,16 @@ function App() {
     api.listClosedPRs().then(setClosedPrs, (err) => { setClosedPrs((v) => v || []); say(S.nav.closedFailed(err?.message || err)); });
   }
 
-  async function loadPRs() {
+  // openFirst：没有哪一折开着时自动打开队首。开机、存钥匙、点「刷新」要它；后台轮询不要——
+  // 那是读者没动手时发生的事，替他开一折等于替他把那一折记成「读过」。
+  async function loadPRs({ openFirst = true } = {}) {
     setPhase('app');
     setNotice('');
     try {
       indexRef.current = null; // 拉了新清单就让搜索索引重建（缓存命中时几乎零成本）
       const list = await api.listOpenPRs();
-      if (api.listMergedPRs) api.listMergedPRs().then(setDonePrs).catch(() => {});
+      // 「已画可」那一栏取不到不拦读折主线，但要说一声：不然那一栏看起来就是「还没有画可过的折」
+      if (api.listMergedPRs) api.listMergedPRs().then(setDonePrs).catch((err) => say(S.nav.doneFailed(err?.message || err)));
       setPrs(list);
       // 体例检查的红绿。**不 await** —— 清单先出来，红绿随后补上；
       // 19 折就是 19 个请求，串起来等要好几秒，而它只是个角标。
@@ -512,7 +548,7 @@ function App() {
           : S.deepLink.noFolderNumber;
       }
       // 在途中用户已手点开折子就别顶掉他。demo 带 ?list=1 时停在清单页（手机档截图用）。
-      if (list.length && !R.current.cur && !(DEMO && params.get('list') === '1')) { openPR(list[0]); applyBootDiff(); }
+      if (openFirst && list.length && !R.current.cur && !(DEMO && params.get('list') === '1')) { openPR(list[0]); applyBootDiff(); }
       flushPending();
       return list;                                        // 画可后要据此算「下一折是谁」
     } catch (err) {
@@ -640,17 +676,20 @@ function App() {
 
   // 已呈批注串：开折拉一次、提交涂归成功后重拉一次（让刚呈的立即可见）。不轮询。
   async function loadComments(prNumber) {
-    try {
-      const [cs, zs] = await Promise.all([
-        api.listPRComments(prNumber),
-        api.listIssueComments ? api.listIssueComments(prNumber) : Promise.resolve([]),
-      ]);
-      // 续读标记不是判：从会话区里滤掉，否则那条自动维护的 comment 会当成一条判显示（和 mcp 侧同判据）。
-      const visibleZ = zs.filter((c) => !isReadStateComment(c.body));
-      if (R.current.cur?.pr.number === prNumber) { setComments(cs); setZongpis(visibleZ); }
-    } catch { /* 批注串拉失败不打断读折 */ }
-    // 成功或失败都置位：失败时按「这折没有批注」处理，总比眉批栏一直吊着 300px 强
-    if (R.current.cur?.pr.number === prNumber) setCommentsLoaded(true);
+    // 批注串与判各取各的：取到哪一半就显示哪一半，拉失败不打断读折
+    const [cs, zs] = await Promise.allSettled([
+      api.listPRComments(prNumber),
+      api.listIssueComments ? api.listIssueComments(prNumber) : Promise.resolve([]),
+    ]);
+    if (R.current.cur?.pr.number !== prNumber) return;
+    if (cs.status === 'fulfilled') setComments(cs.value);
+    // 续读标记不是判：从会话区里滤掉，否则那条自动维护的 comment 会当成一条判显示（和 mcp 侧同判据）。
+    if (zs.status === 'fulfilled') setZongpis(zs.value.filter((c) => !isReadStateComment(c.body)));
+    // 没取到的那一半说一声：不然「没取到」和「这折没有批注 / 没有判」在屏幕上一个样
+    if (cs.status === 'rejected') say(S.doc.commentsFailed(cs.reason?.message || cs.reason));
+    else if (zs.status === 'rejected') say(S.doc.rulingsFailed(zs.reason?.message || zs.reason));
+    // 成功或失败都置位：失败时眉批栏按「这折没有批注」排版，总比一直吊着 300px 强
+    setCommentsLoaded(true);
   }
 
   // 打开折时读远端续读位置：比本地新且落点不同才给「跳到上次位置?」提示条（点了才跳，绝不自动）。
@@ -1459,9 +1498,11 @@ function App() {
         if (!split.rest.length && !fallback.length) return say(S.submit.anchorFailed(first.n, bad.length));
         await send(split.rest);
       }
-      // 只清呈上的草稿：不合格的（bad）留着；其余（含并入判的旧版草稿）都已落库
+      // 只清呈上的草稿：不合格的（bad）留着；其余（含并入判的旧版草稿）都已落库。
+      // 「呈上的」按点「呈」那一刻的这一批算（ds）：呈递在路上时新写下的、或者改过字的，没呈上去，原样留着。
       const keep = new Set(bad.map((b) => b.draftId));
-      const left = A.loadDrafts(prNumber).filter((d) => keep.has(d.id));
+      const sent = new Map(ds.map((d) => [d.id, d.note]));
+      const left = A.loadDrafts(prNumber).filter((d) => keep.has(d.id) || sent.get(d.id) !== d.note);
       A.saveDrafts(prNumber, left); // 直接写对应 key；内存只在世界没变时动
       if (R.current.cur?.pr.number === prNumber) setDrafts(left);
       if (!bad.length) setAnchorFail(null);

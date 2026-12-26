@@ -135,8 +135,9 @@ export async function checkVerdict(sha) {
     : { state: 'pass' };
 }
 
+// 分页取全（同 listMergedPRs）：只取第一页的话，待审的折一多，排在后面的就不在清单里，而且没有任何提示
 export const listOpenPRs = () =>
-  json(`/repos/${repoSlug()}/pulls?state=open&per_page=50&sort=updated&direction=desc`);
+  paged((page) => `/repos/${repoSlug()}/pulls?state=open&per_page=100&page=${page}&sort=updated&direction=desc`);
 
 // 自动刷新探针（bughunt P2-5：GitHub 模式以前只在启动/画可/判后拉清单，回前台也不拉）。
 // 与门下 pollEvents 同名同形，ui 用同一套 60s 轮询 + 回前台节奏。配额：探「最近更新的一折」，

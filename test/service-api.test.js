@@ -199,6 +199,17 @@ test('getFileText：路径按段 percent-encode，落在 /revisions/{no}/content
   assert.equal(await svc.getFileText('docs/中文.md', 'rv_x@2'), '# 中文');
 });
 
+test('listIssueComments：判没取到就如实失败，不当成「这折没有判」；取到时评论与判并在一起', async () => {
+  stubFetch((url) => (/\/decisions$/.test(url) ? res(500, { error: { code: 'internal', message: 'x' } }) : res(200, { items: [] })));
+  await assert.rejects(() => svc.listIssueComments('rv_nodec'), (err) => err.status === 500);
+  stubFetch((url) => (/\/decisions$/.test(url)
+    ? res(200, { items: [{ id: 'd1', verdict: 'request_changes', revision_no: 1, note: '改', created_at: 't' }] })
+    : res(200, { items: [] })));
+  const list = await svc.listIssueComments('rv_withdec');
+  assert.equal(list.length, 1);
+  assert.match(list[0].body, /改$/);
+});
+
 test('submitReview：POST /comments/batch 原子体；400 details.index 翻成「第 N 条」；409 提示刷新', async () => {
   stubFetch((url, opts) => {
     assert.equal(url, `${svc.API_BASE}/reviews/rv_x/comments/batch`); assert.equal(opts.method, 'POST');

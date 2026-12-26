@@ -99,6 +99,38 @@ test('双链不劫持普通链接与脚注式写法', () => {
   assert.doesNotMatch(renderMarkdown('[[嵌套[方括号]]]'), /class="wikilink"/);
 });
 
+// ── 双链的目标只能是文档名（2026-12 体检）──────────────────────────────
+// 双链自己拼 href，不经 markdown-it 的 link 规则；所以下面两条规矩由 wikilink 规则自己守，这里钉住：
+//   ① 拼出来的 href 与普通链接过同一道 validateLink；
+//   ② 目标必须是文档名（相对路径）——带协议头、或以 `//` 开头的不是文档名，不认作双链，原样留作正文。
+test('双链的 href 与普通链接过同一道校验：普通链接不放行的协议，双链同样不成链接', () => {
+  for (const scheme of ['javascript', 'JaVaScRiPt', 'vbscript', 'file', 'data']) {
+    const plain = renderMarkdown(`[名](${scheme}:x)`);
+    const wiki = renderMarkdown(`[[${scheme}:x|名]]`);
+    assert.doesNotMatch(plain, /<a /, `前提：普通链接不放行 ${scheme}:`);
+    assert.doesNotMatch(wiki, /<a /, `双链不该放行普通链接不放行的 ${scheme}:`);
+    assert.match(wiki, /\[\[/, '不认作双链时原样留作正文');
+  }
+});
+
+test('双链的目标只能是文档名：带协议头、或以 // 开头的目标不认作双链', () => {
+  for (const target of ['https://example.com/a', 'mailto:a@example.com', 'tel:10086', 'x-app://open', '//example.com/a', ' //example.com/a ']) {
+    const out = renderMarkdown(`[[${target}|名]]`);
+    assert.doesNotMatch(out, /class="wikilink"/, `${target} 不是文档名`);
+    assert.doesNotMatch(out, />名<\/a>/, `${target}：显示名不该挂在一条指向别处的链接上`);
+  }
+  // 是文档名的照常：子目录、仓根起算、带冒号的子路径（冒号不在开头那一段的协议位置上）
+  assert.match(renderMarkdown('[[子目录/某篇]]'), /class="wikilink"/);
+  assert.match(renderMarkdown('[[/docs/a]]'), /<a href="\/docs\/a\.md" class="wikilink"/);
+  assert.match(renderMarkdown('[[2026-12-01: 记录]]'), /class="wikilink"/);
+  assert.match(renderMarkdown('[[记录: 十二月]]'), /class="wikilink"/);
+});
+
+test('双链目标里的 ? 是文件名的一部分，不当查询串', () => {
+  assert.match(renderMarkdown('[[为什么?]]'), /<a href="%E4%B8%BA%E4%BB%80%E4%B9%88%3F\.md" class="wikilink"/);
+  assert.match(renderMarkdown('[[?a=1|名]]'), /<a href="%3Fa=1\.md" class="wikilink"/);
+});
+
 // ── 裸锚点剥离（PAIN #102）──────────────────────────────────────────
 const { stripBareAnchors: sba } = await import('../src/render.js');
 
