@@ -522,7 +522,8 @@ function App() {
     try {
       indexRef.current = null; // 拉了新清单就让搜索索引重建（缓存命中时几乎零成本）
       const list = await api.listOpenPRs();
-      if (api.listMergedPRs) api.listMergedPRs().then(setDonePrs).catch(() => {});
+      // 「已画可」那一栏取不到不拦读折主线，但要说一声：不然那一栏看起来就是「还没有画可过的折」
+      if (api.listMergedPRs) api.listMergedPRs().then(setDonePrs).catch((err) => say(S.nav.doneFailed(err?.message || err)));
       setPrs(list);
       // 体例检查的红绿。**不 await** —— 清单先出来，红绿随后补上；
       // 19 折就是 19 个请求，串起来等要好几秒，而它只是个角标。
@@ -675,17 +676,20 @@ function App() {
 
   // 已呈批注串：开折拉一次、提交涂归成功后重拉一次（让刚呈的立即可见）。不轮询。
   async function loadComments(prNumber) {
-    try {
-      const [cs, zs] = await Promise.all([
-        api.listPRComments(prNumber),
-        api.listIssueComments ? api.listIssueComments(prNumber) : Promise.resolve([]),
-      ]);
-      // 续读标记不是判：从会话区里滤掉，否则那条自动维护的 comment 会当成一条判显示（和 mcp 侧同判据）。
-      const visibleZ = zs.filter((c) => !isReadStateComment(c.body));
-      if (R.current.cur?.pr.number === prNumber) { setComments(cs); setZongpis(visibleZ); }
-    } catch { /* 批注串拉失败不打断读折 */ }
-    // 成功或失败都置位：失败时按「这折没有批注」处理，总比眉批栏一直吊着 300px 强
-    if (R.current.cur?.pr.number === prNumber) setCommentsLoaded(true);
+    // 批注串与判各取各的：取到哪一半就显示哪一半，拉失败不打断读折
+    const [cs, zs] = await Promise.allSettled([
+      api.listPRComments(prNumber),
+      api.listIssueComments ? api.listIssueComments(prNumber) : Promise.resolve([]),
+    ]);
+    if (R.current.cur?.pr.number !== prNumber) return;
+    if (cs.status === 'fulfilled') setComments(cs.value);
+    // 续读标记不是判：从会话区里滤掉，否则那条自动维护的 comment 会当成一条判显示（和 mcp 侧同判据）。
+    if (zs.status === 'fulfilled') setZongpis(zs.value.filter((c) => !isReadStateComment(c.body)));
+    // 没取到的那一半说一声：不然「没取到」和「这折没有批注 / 没有判」在屏幕上一个样
+    if (cs.status === 'rejected') say(S.doc.commentsFailed(cs.reason?.message || cs.reason));
+    else if (zs.status === 'rejected') say(S.doc.rulingsFailed(zs.reason?.message || zs.reason));
+    // 成功或失败都置位：失败时眉批栏按「这折没有批注」排版，总比一直吊着 300px 强
+    setCommentsLoaded(true);
   }
 
   // 打开折时读远端续读位置：比本地新且落点不同才给「跳到上次位置?」提示条（点了才跳，绝不自动）。

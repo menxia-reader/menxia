@@ -250,6 +250,7 @@ export const S = deepFreeze({
     emptyClosed: '没有被关掉的折子。',
     closedLoading: '正在取已关的折…',
     closedFailed: (msg) => `已关的折没取到：${msg}`,
+    doneFailed: (msg) => `已画可的折没取到：${msg}`,
     closedAt: (ago) => `关于 ${ago}`,
     settings: '设置 · 钥匙',
     dash: '总览',
@@ -485,6 +486,9 @@ export const S = deepFreeze({
   doc: {
     loading: '展折中…',
     loadFailed: (msg) => `展折失败：${msg}`,
+    // 开折时批注串 / 判没取到：说出来，别让它看起来像「这折没有」
+    commentsFailed: (msg) => `这折已有的批注没取到，暂时显示不出来：${msg}`,
+    rulingsFailed: (msg) => `这折已有的判没取到，暂时显示不出来：${msg}`,
     noMarkdown: '此折无 markdown 正文（代码 PR 的 diff 视图在北极星里）。',
     relLinkMissing: (path) => `这折里没有 ${path}`,
     imageMissing: (path) => `图取不到：${path}`,
