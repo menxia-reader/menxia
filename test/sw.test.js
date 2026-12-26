@@ -81,9 +81,9 @@ test('network-first 真回源：SW 的 fetch 带 networkCacheMode（no-cache）�
     'networkFirst 里的 fetch 必须带 cache: networkCacheMode(request)');
 });
 
-test('SW_VERSION 已为本次应用壳改动（判框用途复位、后台刷新不动正在写的字）升到 v9（旧 menxia-shell-v8 在 activate 时被清）', () => {
-  assert.equal(SW_VERSION, 'v9');
-  assert.equal(cacheName(), 'menxia-shell-v9');
+test('SW_VERSION 已为本次应用壳改动（2026-12 体检的几处小修：双链、草稿、待发、清单与壳缓存的键）升到 v10（旧 menxia-shell-v9 在 activate 时被清）', () => {
+  assert.equal(SW_VERSION, 'v10');
+  assert.equal(cacheName(), 'menxia-shell-v10');
 });
 
 test('isAppShell：沙箱壳 sandbox.html（destination=iframe）与 vendor/mermaid.min.js 进壳缓存', () => {

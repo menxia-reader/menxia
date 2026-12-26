@@ -151,7 +151,7 @@ gh api -X POST repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body="...
 一个 Service Worker（`sw.js`）+ IndexedDB（`src/offline.js`）把「读」和「发判」都做成断网可用：
 
 - **离线读**：应用壳（HTML/JS/CSS）走 SW，**一律 network-first**——有网永远是最新代码，没网才落缓存。正文数据（折/文档/批注/判）进 IndexedDB，按「PR 号 + 文档路径 + sha」失效；断网时从库渲染，顶部显示「离线副本 · 截至 …」。**PAT 与任何带凭据的响应绝不进缓存**（token 只在 localStorage，正文是解过的数据）。
-- **待发判 outbox**：断网发判落 IndexedDB 队列，顶部显示「待发 N 条」；联网（`online` 事件 + 每次启动）自动补发，逐条带本地 uuid 幂等，发成功才出队。
+- **待发判 outbox**：断网发判落 IndexedDB 队列，顶部显示「待发 N 条」；联网（`online` 事件 + 每次启动 + 回到前台）自动补发，逐条带本地 uuid 幂等，发成功才出队。本机没存下（比如存不下了）时不会说「已存入待发」，判框和字留着。
 - **跨设备续读**：读到哪存在**那折 PR 下的一条状态 comment**里（`<!-- menxia-readstate {…} -->`，PATCH 编辑同一条、零 commit）。打开折时若远端比本地新且落点不同，给一个「跳到上次位置」提示条——**点了才跳，绝不自动拽走**。这条状态 comment 会从判列表里滤掉（阅读器与 menxia-mcp 两侧同判据）。
 
 ### kill-switch（应急拔闸）
