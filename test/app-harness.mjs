@@ -303,8 +303,9 @@ export const returnedRuling = (reviewId, id, body) => ({ id, kind: 'issueComment
 
 function fakeService(reviews) {
   // decisions：落了库的决定；decisionPosts：发来过的每一个决定请求（被拦下的也记）；contentHits：取过哪一折哪一版的正文；
-  // refreshPosts：发来过的「更新」请求。down：往里放 'detail' / 'refresh'，这一类请求就当断网（fetch 直接 reject）。
-  const s = { reviews, decisions: [], decisionPosts: [], events: [], contentHits: [], refreshPosts: [], down: new Set() };
+  // refreshPosts：发来过的「更新」请求。batchPosts：呈上来的每一批涂归。
+  // down：往里放 'detail' / 'refresh' / 'comments' / 'decisions' / 'approved'，这一类请求就当断网（fetch 直接 reject）。
+  const s = { reviews, decisions: [], decisionPosts: [], events: [], contentHits: [], refreshPosts: [], batchPosts: [], down: new Set() };
   const res = (status, body) => ({ ok: status >= 200 && status < 300, status, statusText: String(status), headers: { get: () => null },
     json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), blob: async () => body });
   const notFound = () => res(404, { error: { code: 'not_found' } });
@@ -321,8 +322,9 @@ function fakeService(reviews) {
   let detailGate = null;
   s.holdDetail = () => { let open; detailGate = new Promise((r) => { open = r; }); return () => { detailGate = null; open(); }; };
   /** 同样压住「决定」/「更新」请求的回信：请求照常到（decisionPosts / refreshPosts 里看得到），回信等放行才回。 */
-  let decisionGate = null; let refreshGate = null;
+  let decisionGate = null; let refreshGate = null; let batchGate = null;
   s.holdDecisions = () => { let open; decisionGate = new Promise((r) => { open = r; }); return () => { decisionGate = null; open(); }; };
+  s.holdBatch = () => { let open; batchGate = new Promise((r) => { open = r; }); return () => { batchGate = null; open(); }; };
   s.holdRefresh = () => { let open; refreshGate = new Promise((r) => { open = r; }); return () => { refreshGate = null; open(); }; };
   // 和真服务一样校验作答（menxia-service createDecision）：必答没答、选了这题没有的选项、答了这折没有的题……一律 400
   const answersProblem = (questions, answers) => {
@@ -348,6 +350,7 @@ function fakeService(reviews) {
     const p = u.pathname.replace('/api/v1', ''); const method = init.method || 'GET'; let m;
     if (p === '/reviews') {
       const want = (u.searchParams.get('status') || '').split(',');
+      if (want.includes('approved') && s.down.has('approved')) throw new TypeError('Failed to fetch');
       return res(200, { items: s.reviews.filter((r) => want.includes(r.status)).map(({ questions, current_revision, revisions, summary, ...r }) => r) });
     }
     if (p === '/events') {
@@ -356,6 +359,7 @@ function fakeService(reviews) {
     }
     if (p === '/me') return res(200, { allowed: true, is_admin: false });
     if ((m = /^\/reviews\/(rv_\w+)\/decisions$/.exec(p))) {
+      if (method !== 'POST' && s.down.has('decisions')) throw new TypeError('Failed to fetch');
       if (method !== 'POST') return res(200, { items: [] });
       const r = s.reviews.find((x) => x.id === m[1]);
       const body = JSON.parse(init.body);
@@ -381,6 +385,13 @@ function fakeService(reviews) {
       s.reviews.find((x) => x.id === m[1]).refresh = req;
       return res(201, req);
     }
+    if ((m = /^\/reviews\/(rv_\w+)\/comments\/batch$/.exec(p)) && method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      s.batchPosts.push({ review_id: m[1], ...body });
+      if (batchGate) await batchGate;
+      return res(201, { items: (body.comments || []).map((_, i) => ({ id: `cm_${s.batchPosts.length}_${i}` })) });
+    }
+    if (/\/comments$/.test(p) && s.down.has('comments')) throw new TypeError('Failed to fetch');
     if (/\/comments$/.test(p) || /\/refresh-requests$/.test(p)) return res(200, { items: [] });
     if (/\/read-state$/.test(p)) return res(200, method === 'GET' ? { state: 'read' } : {});
     if ((m = /^\/reviews\/(rv_\w+)\/revisions\/(\d+)\/content\//.exec(p))) { s.contentHits.push({ id: m[1], no: Number(m[2]) }); return res(200, DOC); }

@@ -319,6 +319,20 @@ function App() {
     });
   }, []);
 
+  // 草稿存在 localStorage，同一个浏览器的两个标签页共用一份。别的标签页动了眼前这一折的草稿，这一页跟着重读：
+  // 不然这一页下一次保存，会拿自己内存里的旧清单把那边写的盖掉。正编辑的那条要是在那边没了，编辑态一并收掉。
+  useEffect(() => {
+    const onStorage = (e) => {
+      const n = R.current.cur?.pr.number;
+      if (n == null || e.key !== A.draftsKey(n)) return;
+      const ds = A.loadDrafts(n);
+      setDrafts(ds);
+      setEditing((id) => (id && !ds.some((d) => d.id === id) ? null : id));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   useEffect(() => { if (!DEMO) detectNewBuild().then(setStale); }, []);
 
   // ── M2 离线包：装 SW + 开机/联网时 flush 判 outbox ──
@@ -1461,9 +1475,11 @@ function App() {
         if (!split.rest.length && !fallback.length) return say(S.submit.anchorFailed(first.n, bad.length));
         await send(split.rest);
       }
-      // 只清呈上的草稿：不合格的（bad）留着；其余（含并入判的旧版草稿）都已落库
+      // 只清呈上的草稿：不合格的（bad）留着；其余（含并入判的旧版草稿）都已落库。
+      // 「呈上的」按点「呈」那一刻的这一批算（ds）：呈递在路上时新写下的、或者改过字的，没呈上去，原样留着。
       const keep = new Set(bad.map((b) => b.draftId));
-      const left = A.loadDrafts(prNumber).filter((d) => keep.has(d.id));
+      const sent = new Map(ds.map((d) => [d.id, d.note]));
+      const left = A.loadDrafts(prNumber).filter((d) => keep.has(d.id) || sent.get(d.id) !== d.note);
       A.saveDrafts(prNumber, left); // 直接写对应 key；内存只在世界没变时动
       if (R.current.cur?.pr.number === prNumber) setDrafts(left);
       if (!bad.length) setAnchorFail(null);
